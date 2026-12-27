@@ -1,0 +1,452 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum InterviewMode {
+  HR
+  TECHNICAL
+  RESUME
+  PROJECT_DEEP_DIVE
+  DSA
+  SYSTEM_DESIGN
+  CUSTOM
+}
+
+enum InterviewPersonality {
+  FRIENDLY
+  PROFESSIONAL
+  STRICT
+}
+
+enum DifficultyLevel {
+  EASY
+  MEDIUM
+  HARD
+  ADAPTIVE
+}
+
+enum InterviewStatus {
+  CONFIGURED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum InterviewStage {
+  WELCOME
+  INTRODUCTION
+  RESUME_DISCUSSION
+  TECHNICAL_ASSESSMENT
+  PROBLEM_SOLVING
+  PROJECT_DEEP_DIVE
+  FOLLOW_UP_QUESTIONS
+  CANDIDATE_QUESTIONS
+  CONCLUSION
+}
+
+enum HintUsageStatus {
+  SOLVED_INDEPENDENTLY
+  ONE_HINT
+  MULTIPLE_HINTS
+  UNSOLVED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   @default("CANDIDATE")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  profile           UserProfile?
+  preferences       UserPreference?
+  apiConfigs        ApiProviderConfig[]
+  resumes           Resume[]
+  interviewConfigs  InterviewConfiguration[]
+  sessions          InterviewSession[]
+  codeSubmissions   CodeSubmission[]
+  performanceHistory PerformanceHistory[]
+  recommendations   LearningRecommendation[]
+  savedQuestions    SavedQuestion[]
+  recordings        RecordingMetadata[]
+}
+
+model UserProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  headline        String?
+  targetRole      String?
+  targetCompany   String?
+  experienceLevel String   @default("Student / Entry-Level")
+  collegeOrCompany String?
+  degree          String?
+  graduationYear  Int?
+  primaryLanguages Json    @default("[]")
+  bio             String?
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserPreference {
+  id                  String               @id @default(cuid())
+  userId              String               @unique
+  theme               String               @default("dark")
+  defaultPersonality  InterviewPersonality @default(PROFESSIONAL)
+  defaultDurationMins Int                  @default(25)
+  voiceEnabled        Boolean              @default(true)
+  cameraAnalysisOptIn Boolean              @default(false)
+  recordingOptIn      Boolean              @default(false)
+  silenceToleranceMs  Int                  @default(2200)
+  dailyGoalMinutes    Int                  @default(30)
+  updatedAt           DateTime             @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ApiProviderConfig {
+  id           String   @id @default(cuid())
+  userId       String
+  provider     String   // gemini | openai | anthropic | openai-compatible | elevenlabs | judge0 | piston
+  encryptedKey String
+  maskedKey    String
+  baseUrl      String?
+  modelName    String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+}
+
+model Resume {
+  id            String   @id @default(cuid())
+  userId        String
+  fileName      String
+  fileType      String   // pdf | docx
+  fileSize      Int
+  storagePath   String
+  rawText       String
+  targetCompany String?
+  jobDescription String?
+  isPrimary     Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analysis ResumeAnalysis?
+  sessions InterviewSession[]
+}
+
+model ResumeAnalysis {
+  id                 String   @id @default(cuid())
+  resumeId           String   @unique
+  personalInfo       Json     @default("{}")
+  education          Json     @default("[]")
+  technicalSkills    Json     @default("[]")
+  programmingLangs   Json     @default("[]")
+  projects           Json     @default("[]")
+  internships        Json     @default("[]")
+  workExperience     Json     @default("[]")
+  certifications     Json     @default("[]")
+  achievements       Json     @default("[]")
+  toolsAndTech       Json     @default("[]")
+  weakClaims         Json     @default("[]")
+  generatedQuestions Json     @default("[]")
+  summaryFeedback    String?
+  atsReadinessScore  Int      @default(0)
+  analyzedWithAI     Boolean  @default(false)
+  updatedAt          DateTime @updatedAt
+
+  resume Resume @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+}
+
+model InterviewConfiguration {
+  id               String               @id @default(cuid())
+  userId           String
+  title            String
+  mode             InterviewMode
+  personality      InterviewPersonality @default(PROFESSIONAL)
+  difficulty       DifficultyLevel      @default(ADAPTIVE)
+  durationMinutes  Int                  @default(25)
+  targetRole       String?
+  targetCompany    String?
+  jobDescription   String?
+  customTopics     Json                 @default("[]")
+  voiceEnabled     Boolean              @default(true)
+  cameraEnabled    Boolean              @default(false)
+  recordingEnabled Boolean              @default(false)
+  learningMode     Boolean              @default(false)
+  createdAt        DateTime             @default(now())
+
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions InterviewSession[]
+}
+
+model InterviewSession {
+  id                String               @id @default(cuid())
+  userId            String
+  configId          String
+  resumeId          String?
+  codingProblemId   String?
+  title             String
+  mode              InterviewMode
+  personality       InterviewPersonality
+  difficulty        DifficultyLevel
+  status            InterviewStatus      @default(CONFIGURED)
+  currentStage      InterviewStage       @default(WELCOME)
+  stagePlan         Json                 @default("[]")
+  completedStages   Json                 @default("[]")
+  currentTopic      String?
+  candidateNotes    String?
+  whiteboardData    Json?
+  consentCamera     Boolean              @default(false)
+  consentMic        Boolean              @default(false)
+  consentRecording  Boolean              @default(false)
+  isDemo            Boolean              @default(false)
+  durationSeconds   Int                  @default(0)
+  startedAt         DateTime?
+  endedAt           DateTime?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  config          InterviewConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+  resume          Resume?                @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  codingProblem   CodingProblem?         @relation(fields: [codingProblemId], references: [id], onDelete: SetNull)
+  questions       InterviewQuestion[]
+  responses       CandidateResponse[]
+  transcript      TranscriptEntry[]
+  evaluations     InterviewEvaluation[]
+  codeSubmissions CodeSubmission[]
+  report          InterviewReport?
+  observations    ObservationEvent[]
+  recording       RecordingMetadata?
+}
+
+model InterviewQuestion {
+  id           String         @id @default(cuid())
+  sessionId    String
+  stage        InterviewStage
+  topic        String
+  difficulty   String         @default("MEDIUM")
+  questionText String
+  rationale    String?
+  orderIndex   Int
+  askedAt      DateTime       @default(now())
+
+  session   InterviewSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  responses CandidateResponse[]
+}
+
+model CandidateResponse {
+  id                String   @id @default(cuid())
+  sessionId         String
+  questionId        String?
+  responseText      String
+  inputMode         String   @default("text") // voice | text
+  durationSeconds   Int      @default(0)
+  wpm               Int?
+  fillerCount       Int      @default(0)
+  fillerWordsFound  Json     @default("[]")
+  pauseDurationMs   Int      @default(0)
+  repeatedPhrases   Json     @default("[]")
+  createdAt         DateTime @default(now())
+
+  session  InterviewSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question InterviewQuestion? @relation(fields: [questionId], references: [id], onDelete: SetNull)
+}
+
+model TranscriptEntry {
+  id              String         @id @default(cuid())
+  sessionId       String
+  speaker         String         // AI | CANDIDATE | SYSTEM
+  stage           InterviewStage
+  content         String
+  timestampSec    Int            @default(0)
+  markerLabel     String?        // e.g. "Good introduction", "Excessive filler words"
+  markerSentiment String?        // positive | neutral | warning
+  createdAt       DateTime       @default(now())
+
+  session InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model InterviewEvaluation {
+  id                 String   @id @default(cuid())
+  sessionId          String
+  questionTopic      String
+  technicalAccuracy  Int      // 0-100
+  clarityScore       Int      // 0-100
+  depthScore         Int      // 0-100
+  verdict            String   // CORRECT | PARTIAL | INCORRECT
+  internalNote       String
+  evidenceQuote      String
+  followUpNeeded     Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  session InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model CodingProblem {
+  id                String          @id @default(cuid())
+  slug              String          @unique
+  title             String
+  topic             String
+  difficulty        DifficultyLevel
+  description       String
+  constraints       Json            @default("[]")
+  examples          Json            @default("[]")
+  hints             Json            @default("[]")
+  starterCode       Json            @default("{}") // { python, javascript, java, cpp }
+  testCases         Json            @default("[]") // [{ input, expectedOutput, isHidden }]
+  expectedTime      String
+  expectedSpace     String
+  optimalApproach   String
+  createdAt         DateTime        @default(now())
+
+  submissions CodeSubmission[]
+  sessions    InterviewSession[]
+}
+
+model CodeSubmission {
+  id              String          @id @default(cuid())
+  userId          String
+  problemId       String
+  sessionId       String?
+  language        String          // python | javascript | java | cpp
+  sourceCode      String
+  isSubmit        Boolean         @default(false)
+  status          String          // PASSED | FAILED | ERROR | TIMEOUT
+  passedCount     Int             @default(0)
+  totalCount      Int             @default(0)
+  executionTimeMs Int?
+  memoryKb        Int?
+  hintUsage       HintUsageStatus @default(SOLVED_INDEPENDENTLY)
+  aiReview        Json?
+  createdAt       DateTime        @default(now())
+
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem     CodingProblem    @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  session     InterviewSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  testResults TestResult[]
+}
+
+model TestResult {
+  id             String  @id @default(cuid())
+  submissionId   String
+  testCaseIndex  Int
+  isHidden       Boolean @default(false)
+  passed         Boolean
+  input          String
+  expectedOutput String
+  actualOutput   String
+  errorMessage   String?
+  runtimeMs      Int?
+
+  submission CodeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+}
+
+model InterviewReport {
+  id                    String   @id @default(cuid())
+  sessionId             String   @unique
+  overallScore          Int
+  readinessScore        Int
+  technicalScore        Int
+  problemSolvingScore   Int
+  communicationScore    Int
+  answerAccuracyScore   Int
+  codeQualityScore      Int?
+  presentationScore     Int?
+  interviewerReview     String
+  technicalBreakdown    Json     @default("{}")
+  communicationMetrics  Json     @default("{}")
+  presentationMetrics   Json     @default("{}")
+  evidenceItems         Json     @default("[]")
+  timelineMarkers       Json     @default("[]")
+  improvementPlan       Json     @default("[]")
+  weakTopics            Json     @default("[]")
+  createdAt             DateTime @default(now())
+
+  session InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model PerformanceHistory {
+  id                 String        @id @default(cuid())
+  userId             String
+  sessionId          String?
+  mode               InterviewMode
+  overallScore       Int
+  technicalScore     Int
+  communicationScore Int
+  dsaScore           Int?
+  recordedAt         DateTime      @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LearningRecommendation {
+  id          String   @id @default(cuid())
+  userId      String
+  topic       String
+  category    String   // DSA | OOP | DBMS | OS | CN | HR | COMMUNICATION | PROJECT
+  priority    String   // HIGH | MEDIUM | LOW
+  reason      String
+  actionItems Json     @default("[]")
+  completed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model SavedQuestion {
+  id         String   @id @default(cuid())
+  userId     String
+  category   String
+  topic      String
+  question   String
+  userNotes  String?
+  aiGuidance String?
+  isMistake  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ObservationEvent {
+  id           String   @id @default(cuid())
+  sessionId    String
+  timestampSec Int
+  source       String   // CAMERA | SPEECH
+  signalType   String   // CAMERA_FACING | HEAD_POSE | POSTURE | MOVEMENT | FILLER_WORD | PAUSE | WPM
+  value        String
+  numericValue Float?
+  note         String?
+  createdAt    DateTime @default(now())
+
+  session InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model RecordingMetadata {
+  id              String   @id @default(cuid())
+  sessionId       String   @unique
+  userId          String
+  fileName        String
+  mimeType        String
+  fileSize        Int
+  durationSeconds Int      @default(0)
+  storagePath     String
+  consentVerified Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  session InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

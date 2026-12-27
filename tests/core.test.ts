@@ -1,0 +1,109 @@
+import { describe, it, expect } from "vitest";
+import { encryptSecret, decryptSecret, maskApiKey } from "@/lib/crypto";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { validateResumeFile } from "@/lib/resume/parser";
+import { extractBasicResumeStructure } from "@/lib/resume/analyzer";
+import { analyzeSpeechTelemetry, buildStagePlan } from "@/lib/interviewer/prompts";
+import { DSA_TOPICS, SEED_PROBLEMS } from "@/lib/dsa/problems-data";
+import { checkCodeSafety, executeDsaCode } from "@/lib/sandbox/executor";
+import { ensureDbReady } from "@/lib/db";
+
+describe("Security & Crypto", () => {
+  it("encrypts and decrypts API keys with AES-256-GCM", () => {
+    const raw = "AIzaSyExampleKey1234567890";
+    const enc = encryptSecret(raw);
+    expect(enc).not.toContain(raw);
+    expect(decryptSecret(enc)).toBe(raw);
+    expect(maskApiKey(raw)).toBe("AIza••••7890");
+  });
+
+  it("enforces sliding-window rate limits", () => {
+    const key = `test-rl-${Date.now()}`;
+    expect(checkRateLimit(key, 2, 10000).allowed).toBe(true);
+    expect(checkRateLimit(key, 2, 10000).allowed).toBe(true);
+    expect(checkRateLimit(key, 2, 10000).allowed).toBe(false);
+  });
+});
+
+describe("Resume Parser & Extractor", () => {
+  it("validates PDF/DOCX magic bytes and rejects spoofed files", () => {
+    const fakePdf = Buffer.from("not a pdf", "utf8");
+    const bad = validateResumeFile("resume.pdf", "application/pdf", fakePdf);
+    expect(bad.valid).toBe(false);
+
+    const realPdfHeader = Buffer.from("%PDF-1.7\n1 0 obj", "utf8");
+    const ok = validateResumeFile("resume.pdf", "application/pdf", realPdfHeader);
+    expect(ok.valid).toBe(true);
+  });
+
+  it("extracts basic email, links, and languages deterministically", () => {
+    const text = `Aarav Sharma
+aarav@example.com
+https://github.com/aarav
+Skills: Java, Python, React, PostgreSQL`;
+    const parsed = extractBasicResumeStructure(text);
+    expect(parsed.personalInfo.email).toBe("aarav@example.com");
+    expect(parsed.programmingLangs).toContain("Java");
+    expect(parsed.programmingLangs).toContain("Python");
+    expect(parsed.toolsAndTech).toContain("PostgreSQL");
+  });
+});
+
+describe("AI Interviewer State & Telemetry", () => {
+  it("builds tailored stage plans by mode and duration", () => {
+    const hr = buildStagePlan("HR", 25);
+    expect(hr).toContain("CANDIDATE_QUESTIONS");
+    const dsa = buildStagePlan("DSA", 25);
+    expect(dsa).toContain("PROBLEM_SOLVING");
+  });
+
+  it("analyzes WPM, filler words, and repeated phrases", () => {
+    const sample =
+      "Basically I actually used a HashMap and I actually think it works well because in my project I used a HashMap";
+    const stats = analyzeSpeechTelemetry(sample, 10);
+    expect(stats.fillerCount).toBeGreaterThanOrEqual(3);
+    expect(stats.wpm).toBeGreaterThan(80);
+  });
+});
+
+describe("DSA Library & Isolated Sandbox", () => {
+  it("covers all 18 required DSA topics", () => {
+    const covered = new Set(SEED_PROBLEMS.map((p) => p.topic));
+    for (const topic of DSA_TOPICS) {
+      expect(covered.has(topic)).toBe(true);
+    }
+  });
+
+  it("blocks dangerous system imports in candidate code", () => {
+    const issue = checkCodeSafety(`import os\nos.system("whoami")`);
+    expect(issue).not.toBeNull();
+  });
+
+  it("executes valid Python and JavaScript Two Sum solutions in isolated worker", async () => {
+    const twoSum = SEED_PROBLEMS.find((p) => p.slug === "two-sum")!;
+    const pyRes = await executeDsaCode({
+      language: "python",
+      userCode: `def twoSum(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n`,
+      problem: twoSum,
+      includeHidden: true,
+    });
+    expect(pyRes.status).toBe("PASSED");
+    expect(pyRes.passedCount).toBe(twoSum.testCases.length);
+
+    const jsRes = await executeDsaCode({
+      language: "javascript",
+      userCode: `function twoSum(nums, target) {\n  const m = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    if (m.has(target - nums[i])) return [m.get(target - nums[i]), i];\n    m.set(nums[i], i);\n  }\n  return [];\n}\n`,
+      problem: twoSum,
+      includeHidden: true,
+    });
+    expect(jsRes.status).toBe("PASSED");
+  }, 15000);
+});
+
+describe("PostgreSQL / PGlite Database Readiness", () => {
+  it("initializes schema and seeds DSA problem library", async () => {
+    const db = await ensureDbReady();
+    const count = await db.codingProblem.count();
+    expect(count).toBeGreaterThanOrEqual(SEED_PROBLEMS.length);
+  }, 15000);
+});
