@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Settings, Trash2, KeyRound, Save } from "lucide-react";
+import { Settings, Trash2, KeyRound, Save, Volume2 } from "lucide-react";
 import { AlertBanner, Button, Card, Input, Skeleton } from "@/components/ui/primitives";
 import { useTheme } from "@/components/theme-provider";
+import { VoiceModelSelect } from "@/components/voice/voice-select";
 
 export default function SettingsPage() {
   const { setTheme } = useTheme();
@@ -16,6 +17,9 @@ export default function SettingsPage() {
   const [defaultPersonality, setDefaultPersonality] = useState("PROFESSIONAL");
   const [defaultDurationMins, setDefaultDurationMins] = useState(25);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [preferredVoice, setPreferredVoice] = useState("auto");
+  const [previewingVoice, setPreviewingVoice] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [silenceToleranceMs, setSilenceToleranceMs] = useState(2200);
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(30);
 
@@ -29,6 +33,7 @@ export default function SettingsPage() {
         setDefaultPersonality(p.defaultPersonality ?? "PROFESSIONAL");
         setDefaultDurationMins(p.defaultDurationMins ?? 25);
         setVoiceEnabled(Boolean(p.voiceEnabled));
+        setPreferredVoice(p.preferredVoice ?? "auto");
         setSilenceToleranceMs(p.silenceToleranceMs ?? 2200);
         setDailyGoalMinutes(p.dailyGoalMinutes ?? 30);
       })
@@ -48,6 +53,7 @@ export default function SettingsPage() {
           defaultPersonality,
           defaultDurationMins: Number(defaultDurationMins),
           voiceEnabled,
+          preferredVoice,
           silenceToleranceMs: Number(silenceToleranceMs),
           dailyGoalMinutes: Number(dailyGoalMinutes),
         }),
@@ -61,6 +67,71 @@ export default function SettingsPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handlePreviewVoice() {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setPreviewingVoice(true);
+    const sampleText =
+      "Hello! Welcome to your mock interview on InterviewIQ. Walk me through a technical decision you are proud of.";
+
+    try {
+      if (!preferredVoice.startsWith("browser:")) {
+        const res = await fetch("/api/voice/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: sampleText,
+            personality: defaultPersonality,
+            voiceId: preferredVoice,
+          }),
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          audioRef.current = audio;
+          audio.onended = () => {
+            setPreviewingVoice(false);
+            URL.revokeObjectURL(url);
+          };
+          audio.onerror = () => {
+            setPreviewingVoice(false);
+            URL.revokeObjectURL(url);
+          };
+          await audio.play();
+          return;
+        }
+      }
+
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        const utter = new SpeechSynthesisUtterance(sampleText);
+        if (preferredVoice.startsWith("browser:") && preferredVoice !== "browser:default") {
+          const targetUri = preferredVoice.slice("browser:".length);
+          const match = window.speechSynthesis
+            .getVoices()
+            .find((v) => v.voiceURI === targetUri || v.name === targetUri);
+          if (match) utter.voice = match;
+        }
+        utter.onend = () => setPreviewingVoice(false);
+        utter.onerror = () => setPreviewingVoice(false);
+        window.speechSynthesis.speak(utter);
+        return;
+      }
+      setNotice({
+        tone: "error",
+        text: "Voice preview unavailable in this browser or missing provider API key.",
+      });
+    } catch {
+      setNotice({ tone: "error", text: "Failed to preview voice." });
+    }
+    setPreviewingVoice(false);
   }
 
   async function handleDeleteData(scope: "recordings" | "history" | "resumes") {
@@ -162,6 +233,30 @@ export default function SettingsPage() {
             <label htmlFor="voiceEnabled" className="text-sm">
               Enable interactive voice by default
             </label>
+          </div>
+          <div className="sm:col-span-2 space-y-1.5">
+            <label className="text-xs font-medium text-muted flex items-center gap-1.5">
+              <Volume2 className="h-3.5 w-3.5 text-indigo-400" /> AI Interviewer Voice Model
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <VoiceModelSelect
+                value={preferredVoice}
+                onChange={setPreferredVoice}
+                ariaLabel="Default AI Interviewer Voice Model"
+                className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700/80 bg-white dark:bg-[#090e1a] px-3.5 py-2.5 text-sm"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handlePreviewVoice}
+                disabled={previewingVoice}
+              >
+                <Volume2 className="h-4 w-4" /> {previewingVoice ? "Playing..." : "Preview Voice"}
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted">
+              Gemini 2.5 Neural TTS voices use your configured Gemini API key. You can also switch voices mid-interview.
+            </p>
           </div>
           <div className="sm:col-span-2 pt-2">
             <Button type="submit" disabled={saving}>

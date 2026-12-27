@@ -10,6 +10,11 @@ import { ensureDbReady } from "@/lib/db";
 import { parseGitHubRepoUrl } from "@/lib/github/client";
 import { extractBasicRepoMetadata } from "@/lib/github/analyzer";
 import { computeLongTermWeaknessMetrics } from "@/lib/coach/engine";
+import {
+  VOICE_CATALOG,
+  defaultGeminiVoiceForPersonality,
+  pcmToWavBuffer,
+} from "@/lib/voice/voices";
 
 describe("Security & Crypto", () => {
   it("encrypts and decrypts API keys with AES-256-GCM", () => {
@@ -259,4 +264,26 @@ describe("AI Personal Coach Long-Term Memory", () => {
 
     await db.user.delete({ where: { id: user.id } });
   }, 15000);
+});
+
+describe("Voice Model Catalog & WAV Packaging", () => {
+  it("provides Gemini, OpenAI, ElevenLabs, and browser voice options", () => {
+    expect(VOICE_CATALOG.some((v) => v.id === "auto")).toBe(true);
+    expect(VOICE_CATALOG.some((v) => v.id === "gemini:Kore")).toBe(true);
+    expect(VOICE_CATALOG.some((v) => v.id === "gemini-pro:Fenrir")).toBe(true);
+    expect(VOICE_CATALOG.some((v) => v.id === "openai:nova")).toBe(true);
+    expect(defaultGeminiVoiceForPersonality("FRIENDLY")).toBe("Puck");
+    expect(defaultGeminiVoiceForPersonality("PROFESSIONAL")).toBe("Kore");
+    expect(defaultGeminiVoiceForPersonality("STRICT")).toBe("Charon");
+  });
+
+  it("wraps raw 24kHz PCM audio with a valid RIFF/WAVE header", () => {
+    const pcm = Buffer.alloc(1600, 1);
+    const wav = pcmToWavBuffer(pcm, 24000, 1, 16);
+    expect(wav.length).toBe(44 + pcm.length);
+    expect(wav.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(wav.subarray(8, 12).toString("ascii")).toBe("WAVE");
+    expect(wav.readUInt32LE(24)).toBe(24000);
+    expect(wav.readUInt32LE(40)).toBe(pcm.length);
+  });
 });

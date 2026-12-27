@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS "CoachProfile" (
   CONSTRAINT "CoachProfile_pkey" PRIMARY KEY ("id")
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "CoachProfile_userId_key" ON "CoachProfile"("userId");
+
+ALTER TABLE "UserPreference" ADD COLUMN IF NOT EXISTS "preferredVoice" TEXT NOT NULL DEFAULT 'auto';
 `;
 
 function getPostgresConnectionString(): string | undefined {
@@ -144,13 +146,19 @@ export async function ensureDbReady(): Promise<PrismaClient> {
         const check = await globalForDb.pgPool.query<{
           user_exists: string | null;
           coach_exists: string | null;
+          voice_col_exists: boolean;
         }>(
-          `SELECT to_regclass('public."User"') AS user_exists, to_regclass('public."CoachProfile"') AS coach_exists;`
+          `SELECT to_regclass('public."User"') AS user_exists,
+                  to_regclass('public."CoachProfile"') AS coach_exists,
+                  EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'UserPreference' AND column_name = 'preferredVoice'
+                  ) AS voice_col_exists;`
         );
         if (!check.rows[0]?.user_exists && fs.existsSync(sqlPath)) {
           const ddl = fs.readFileSync(sqlPath, "utf8");
           await globalForDb.pgPool.query(ddl);
-        } else if (!check.rows[0]?.coach_exists) {
+        } else if (!check.rows[0]?.coach_exists || !check.rows[0]?.voice_col_exists) {
           await globalForDb.pgPool.query(ENHANCEMENT_MIGRATION_SQL);
         }
       } else if (getDatabaseMode() === "pglite" && globalForDb.pglite) {
@@ -158,8 +166,14 @@ export async function ensureDbReady(): Promise<PrismaClient> {
         const check = await globalForDb.pglite.query<{
           user_exists: string | null;
           coach_exists: string | null;
+          voice_col_exists: boolean;
         }>(
-          `SELECT to_regclass('public."User"') AS user_exists, to_regclass('public."CoachProfile"') AS coach_exists;`
+          `SELECT to_regclass('public."User"') AS user_exists,
+                  to_regclass('public."CoachProfile"') AS coach_exists,
+                  EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'UserPreference' AND column_name = 'preferredVoice'
+                  ) AS voice_col_exists;`
         );
         if (!check.rows[0]?.user_exists) {
           if (!fs.existsSync(sqlPath)) {
@@ -167,7 +181,7 @@ export async function ensureDbReady(): Promise<PrismaClient> {
           }
           const ddl = fs.readFileSync(sqlPath, "utf8");
           await globalForDb.pglite.exec(ddl);
-        } else if (!check.rows[0]?.coach_exists) {
+        } else if (!check.rows[0]?.coach_exists || !check.rows[0]?.voice_col_exists) {
           await globalForDb.pglite.exec(ENHANCEMENT_MIGRATION_SQL);
         }
       }

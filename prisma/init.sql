@@ -58,6 +58,7 @@ CREATE TABLE "UserPreference" (
     "defaultPersonality" "InterviewPersonality" NOT NULL DEFAULT 'PROFESSIONAL',
     "defaultDurationMins" INTEGER NOT NULL DEFAULT 25,
     "voiceEnabled" BOOLEAN NOT NULL DEFAULT true,
+    "preferredVoice" TEXT NOT NULL DEFAULT 'auto',
     "cameraAnalysisOptIn" BOOLEAN NOT NULL DEFAULT false,
     "recordingOptIn" BOOLEAN NOT NULL DEFAULT false,
     "silenceToleranceMs" INTEGER NOT NULL DEFAULT 2200,

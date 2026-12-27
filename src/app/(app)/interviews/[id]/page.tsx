@@ -34,6 +34,7 @@ import {
   type WhiteboardPayload,
 } from "@/components/interview/system-design-canvas";
 import { formatDuration } from "@/lib/utils";
+import { VoiceModelSelect } from "@/components/voice/voice-select";
 
 interface TranscriptItem {
   id?: string;
@@ -113,6 +114,7 @@ export default function LiveInterviewRoomPage() {
   const [recordingEnabled, setRecordingEnabled] = useState(false);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speakerVolume, setSpeakerVolume] = useState(0.9);
+  const [selectedVoice, setSelectedVoice] = useState<string>("auto");
   const [voiceDiag, setVoiceDiag] = useState<string>("Voice ready");
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [isListening, setIsListening] = useState(false);
@@ -165,6 +167,18 @@ export default function LiveInterviewRoomPage() {
     loadSession();
   }, [loadSession]);
 
+  // Load user's saved default voice preference
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.preference?.preferredVoice) {
+          setSelectedVoice(data.preference.preferredVoice);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
   // Interview Timer
   useEffect(() => {
     if (!session || isPaused || showConsent || session.status === "COMPLETED") return;
@@ -190,37 +204,46 @@ export default function LiveInterviewRoomPage() {
     setIsAiSpeaking(false);
   }, []);
 
+  // Speak AI text via selected server voice model or browser SpeechSynthesis fallback
   const speakAiText = useCallback(
-    async (text: string, personality: "FRIENDLY" | "PROFESSIONAL" | "STRICT") => {
+    async (
+      text: string,
+      personality: "FRIENDLY" | "PROFESSIONAL" | "STRICT",
+      overrideVoiceId?: string
+    ) => {
       if (speakerMuted || !text.trim()) return;
       interruptAiSpeech();
       setIsAiSpeaking(true);
 
-      try {
-        const ttsRes = await fetch("/api/voice/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, personality }),
-        });
-        if (ttsRes.ok) {
-          const blob = await ttsRes.blob();
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          audio.volume = speakerVolume;
-          audioRef.current = audio;
-          audio.onended = () => {
-            setIsAiSpeaking(false);
-            URL.revokeObjectURL(url);
-          };
-          audio.onerror = () => {
-            setIsAiSpeaking(false);
-            URL.revokeObjectURL(url);
-          };
-          await audio.play();
-          return;
+      const activeVoiceId = overrideVoiceId ?? selectedVoice;
+
+      if (!activeVoiceId.startsWith("browser:")) {
+        try {
+          const ttsRes = await fetch("/api/voice/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, personality, voiceId: activeVoiceId }),
+          });
+          if (ttsRes.ok) {
+            const blob = await ttsRes.blob();
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audio.volume = speakerVolume;
+            audioRef.current = audio;
+            audio.onended = () => {
+              setIsAiSpeaking(false);
+              URL.revokeObjectURL(url);
+            };
+            audio.onerror = () => {
+              setIsAiSpeaking(false);
+              URL.revokeObjectURL(url);
+            };
+            await audio.play();
+            return;
+          }
+        } catch {
+          // fallback to browser speechSynthesis
         }
-      } catch {
-        // fallback to browser speechSynthesis
       }
 
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -228,6 +251,13 @@ export default function LiveInterviewRoomPage() {
         utter.volume = speakerVolume;
         utter.rate = personality === "STRICT" ? 1.06 : personality === "FRIENDLY" ? 0.98 : 1.0;
         utter.pitch = personality === "FRIENDLY" ? 1.05 : personality === "STRICT" ? 0.92 : 1.0;
+        if (activeVoiceId.startsWith("browser:") && activeVoiceId !== "browser:default") {
+          const targetUri = activeVoiceId.slice("browser:".length);
+          const match = window.speechSynthesis
+            .getVoices()
+            .find((v) => v.voiceURI === targetUri || v.name === targetUri);
+          if (match) utter.voice = match;
+        }
         utter.onend = () => setIsAiSpeaking(false);
         utter.onerror = () => setIsAiSpeaking(false);
         window.speechSynthesis.speak(utter);
@@ -235,7 +265,7 @@ export default function LiveInterviewRoomPage() {
         setIsAiSpeaking(false);
       }
     },
-    [interruptAiSpeech, speakerMuted, speakerVolume]
+    [interruptAiSpeech, selectedVoice, speakerMuted, speakerVolume]
   );
 
   // Voice Input: Web Speech API + Web Audio RMS VAD meter
@@ -670,6 +700,40 @@ export default function LiveInterviewRoomPage() {
                 {formatDuration(elapsedSec)} / {session.config.durationMinutes}:00
               </span>
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-muted flex items-center gap-1">
+                <Volume2 className="h-3.5 w-3.5 text-indigo-400" /> Voice Model
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  speakAiText(
+                    `Hello! I am ${persona.name}, and I will be conducting your interview today.`,
+                    session.personality,
+                    selectedVoice
+                  )
+                }
+                className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300"
+              >
+                Preview
+              </button>
+            </div>
+            <VoiceModelSelect
+              value={selectedVoice}
+              onChange={(v) => {
+                setSelectedVoice(v);
+                fetch("/api/settings", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ preferredVoice: v }),
+                }).catch(() => undefined);
+              }}
+              ariaLabel="Interviewer Voice Model"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700/80 bg-white dark:bg-[#090e1a] px-2.5 py-2 text-xs"
+            />
           </div>
 
           {session.mode === "DSA" && session.codingProblem && (

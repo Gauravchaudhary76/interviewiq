@@ -10,6 +10,7 @@ const settingsSchema = z.object({
   defaultPersonality: z.enum(["FRIENDLY", "PROFESSIONAL", "STRICT"]).optional(),
   defaultDurationMins: z.number().int().min(10).max(90).optional(),
   voiceEnabled: z.boolean().optional(),
+  preferredVoice: z.string().max(120).optional(),
   cameraAnalysisOptIn: z.boolean().optional(),
   recordingOptIn: z.boolean().optional(),
   silenceToleranceMs: z.number().int().min(1000).max(6000).optional(),

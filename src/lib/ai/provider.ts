@@ -229,6 +229,7 @@ export async function getIntegrationStatus(userId?: string) {
     aiConfigured = false;
   }
 
+  let hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
   let hasOpenAiKey = Boolean(process.env.OPENAI_API_KEY?.trim());
   let hasElevenLabsKey = Boolean(process.env.ELEVENLABS_API_KEY?.trim());
   let hasJudge0Key = Boolean(process.env.JUDGE0_API_KEY?.trim());
@@ -240,6 +241,7 @@ export async function getIntegrationStatus(userId?: string) {
       select: { provider: true },
     });
     const set = new Set(userCfgs.map((c) => c.provider));
+    if (set.has("gemini")) hasGeminiKey = true;
     if (set.has("openai")) hasOpenAiKey = true;
     if (set.has("elevenlabs")) hasElevenLabsKey = true;
     if (set.has("judge0")) hasJudge0Key = true;
@@ -266,14 +268,22 @@ export async function getIntegrationStatus(userId?: string) {
       source: aiSource,
     },
     voice: {
-      ttsMode: hasElevenLabsKey
-        ? "elevenlabs"
-        : hasOpenAiKey
-          ? "openai"
-          : "browser-speech-synthesis",
+      ttsMode: hasGeminiKey
+        ? "gemini-2.5-tts"
+        : hasElevenLabsKey
+          ? "elevenlabs"
+          : hasOpenAiKey
+            ? "openai"
+            : "browser-speech-synthesis",
       sttMode: hasOpenAiKey ? "openai-whisper+browser" : "browser-speech-recognition",
-      serverTtsConfigured: hasElevenLabsKey || hasOpenAiKey,
+      serverTtsConfigured: hasGeminiKey || hasElevenLabsKey || hasOpenAiKey,
       serverSttConfigured: hasOpenAiKey,
+      availableVoiceProviders: {
+        gemini: hasGeminiKey,
+        openai: hasOpenAiKey,
+        elevenlabs: hasElevenLabsKey,
+        browser: true,
+      },
     },
     codeExecution: {
       provider: execProvider,

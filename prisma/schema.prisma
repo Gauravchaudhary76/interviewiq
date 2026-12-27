@@ -105,6 +105,7 @@ model UserPreference {
   defaultPersonality  InterviewPersonality @default(PROFESSIONAL)
   defaultDurationMins Int                  @default(25)
   voiceEnabled        Boolean              @default(true)
+  preferredVoice      String               @default("auto")
   cameraAnalysisOptIn Boolean              @default(false)
   recordingOptIn      Boolean              @default(false)
   silenceToleranceMs  Int                  @default(2200)
