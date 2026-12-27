@@ -141,27 +141,33 @@ export async function ensureDbReady(): Promise<PrismaClient> {
       );
 
       if (getDatabaseMode() === "postgresql" && globalForDb.pgPool) {
-        const check = await globalForDb.pgPool.query<{ exists: string | null }>(
-          `SELECT to_regclass('public."User"') AS exists;`
+        const check = await globalForDb.pgPool.query<{
+          user_exists: string | null;
+          coach_exists: string | null;
+        }>(
+          `SELECT to_regclass('public."User"') AS user_exists, to_regclass('public."CoachProfile"') AS coach_exists;`
         );
-        if (!check.rows[0]?.exists && fs.existsSync(sqlPath)) {
+        if (!check.rows[0]?.user_exists && fs.existsSync(sqlPath)) {
           const ddl = fs.readFileSync(sqlPath, "utf8");
           await globalForDb.pgPool.query(ddl);
-        } else {
+        } else if (!check.rows[0]?.coach_exists) {
           await globalForDb.pgPool.query(ENHANCEMENT_MIGRATION_SQL);
         }
       } else if (getDatabaseMode() === "pglite" && globalForDb.pglite) {
         await globalForDb.pglite.waitReady;
-        const check = await globalForDb.pglite.query<{ exists: string | null }>(
-          `SELECT to_regclass('public."User"') AS exists;`
+        const check = await globalForDb.pglite.query<{
+          user_exists: string | null;
+          coach_exists: string | null;
+        }>(
+          `SELECT to_regclass('public."User"') AS user_exists, to_regclass('public."CoachProfile"') AS coach_exists;`
         );
-        if (!check.rows[0]?.exists) {
+        if (!check.rows[0]?.user_exists) {
           if (!fs.existsSync(sqlPath)) {
             throw new Error("Missing prisma/init.sql for embedded PostgreSQL initialization.");
           }
           const ddl = fs.readFileSync(sqlPath, "utf8");
           await globalForDb.pglite.exec(ddl);
-        } else {
+        } else if (!check.rows[0]?.coach_exists) {
           await globalForDb.pglite.exec(ENHANCEMENT_MIGRATION_SQL);
         }
       }
