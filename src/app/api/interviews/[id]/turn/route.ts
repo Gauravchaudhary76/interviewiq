@@ -14,7 +14,7 @@ import { evaluateCandidateTurn } from "@/lib/interviewer/evaluator";
 
 const turnRequestSchema = z.object({
   action: z
-    .enum(["start", "answer", "repeat", "clarify", "hint", "silence", "wrap_up"])
+    .enum(["start", "answer", "repeat", "clarify", "hint", "silence", "wrap_up", "code_event"])
     .default("answer"),
   message: z.string().max(12000).optional().default(""),
   inputMode: z.enum(["voice", "text"]).default("text"),
@@ -183,6 +183,20 @@ export async function POST(
     });
   }
 
+  if (input.action === "code_event" && input.message.trim()) {
+    await db.transcriptEntry.create({
+      data: {
+        sessionId: id,
+        speaker: "SYSTEM",
+        stage: session.currentStage,
+        content: input.message.trim(),
+        timestampSec: input.elapsedSeconds,
+        markerLabel: "Code Execution Update",
+        markerSentiment: "neutral",
+      },
+    });
+  }
+
   // Build conversation history
   const messages: ModelMessage[] = session.transcript.map((entry) => ({
     role: entry.speaker === "AI" ? ("assistant" as const) : ("user" as const),
@@ -190,10 +204,22 @@ export async function POST(
   }));
 
   if (input.action === "start") {
+    if (session.mode === "DSA" && session.codingProblem) {
+      messages.push({
+        role: "user",
+        content: `Begin the live DSA coding interview for "${session.codingProblem.title}". Greet the candidate briefly in one crisp sentence and immediately ask your first live question asking them to explain how they understand the problem and their initial approach.`,
+      });
+    } else {
+      messages.push({
+        role: "user",
+        content:
+          "Please begin the interview with a warm, realistic opening greeting and check how I am doing or ask me to briefly introduce myself.",
+      });
+    }
+  } else if (input.action === "code_event") {
     messages.push({
       role: "user",
-      content:
-        "Please begin the interview with a warm, realistic opening greeting and check how I am doing or ask me to briefly introduce myself.",
+      content: `[IDE Execution Event: ${input.message.trim() || "Candidate ran/submitted code."}] React aloud concisely to their actual test results and current editor code above, and ask ONE live follow-up question (either probing a failing edge case/bug or checking time/space complexity & further optimisation).`,
     });
   } else if (input.action === "repeat") {
     messages.push({
@@ -306,8 +332,12 @@ Recent Submissions: ${JSON.stringify(
 
           // Determine stage progression
           let nextStage = session.currentStage;
-          if (input.action === "start" && stagePlan.includes("INTRODUCTION")) {
-            nextStage = "WELCOME";
+          if (input.action === "start") {
+            if (session.mode === "DSA" && stagePlan.includes("PROBLEM_SOLVING")) {
+              nextStage = "PROBLEM_SOLVING";
+            } else if (stagePlan.includes("INTRODUCTION")) {
+              nextStage = "WELCOME";
+            }
           } else if (input.action === "wrap_up") {
             nextStage = "CONCLUSION";
           } else if (evalResult?.recommendedNextStage) {
