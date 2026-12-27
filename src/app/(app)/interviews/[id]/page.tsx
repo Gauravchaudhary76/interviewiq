@@ -35,6 +35,10 @@ import {
 } from "@/components/interview/system-design-canvas";
 import { formatDuration } from "@/lib/utils";
 import { VoiceModelSelect } from "@/components/voice/voice-select";
+import {
+  INTERVIEWER_IDENTITIES,
+  useVoiceInterview,
+} from "@/lib/voice/use-voice-interview";
 
 interface TranscriptItem {
   id?: string;
@@ -69,12 +73,6 @@ interface SessionDetail {
   report: { id: string } | null;
 }
 
-const IDENTITY_MAP = {
-  FRIENDLY: { name: "Aarav Mehta", role: "Senior Software Engineer & Mentor", initials: "AM" },
-  PROFESSIONAL: { name: "Elena Vance", role: "Engineering Hiring Manager", initials: "EV" },
-  STRICT: { name: "Vikram Khanna", role: "Principal Staff Engineer", initials: "VK" },
-};
-
 export default function LiveInterviewRoomPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -91,7 +89,6 @@ export default function LiveInterviewRoomPage() {
   const [currentTopic, setCurrentTopic] = useState("Introduction");
   const [streamingAiText, setStreamingAiText] = useState("");
   const [isAiThinking, setIsAiThinking] = useState(false);
-  const [isAiSpeaking, setIsAiSpeaking] = useState(false);
 
   const [draftText, setDraftText] = useState("");
   const [notes, setNotes] = useState("");
@@ -115,14 +112,30 @@ export default function LiveInterviewRoomPage() {
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [speakerVolume, setSpeakerVolume] = useState(0.9);
   const [selectedVoice, setSelectedVoice] = useState<string>("auto");
-  const [voiceDiag, setVoiceDiag] = useState<string>("Voice ready");
-  const [voiceLevel, setVoiceLevel] = useState(0);
-  const [isListening, setIsListening] = useState(false);
   const [learningCoachNote, setLearningCoachNote] = useState<string | null>(null);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const recognitionRef = useRef<any>(null);
+  const handleFinalSpeech = useCallback((segment: string) => {
+    setDraftText((prev) => (prev ? `${prev.trim()} ${segment}` : segment));
+  }, []);
+
+  const {
+    isAiSpeaking,
+    isListening,
+    interimText,
+    voiceLevel,
+    voiceDiag,
+    speakAiText,
+    interruptAiSpeech,
+  } = useVoiceInterview({
+    micEnabled,
+    micMuted,
+    isPaused,
+    speakerMuted,
+    speakerVolume,
+    selectedVoice,
+    onFinalSpeech: handleFinalSpeech,
+  });
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const answerStartRef = useRef<number>(Date.now());
@@ -191,202 +204,6 @@ export default function LiveInterviewRoomPage() {
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [transcript, streamingAiText]);
-
-  // Barge-in / Stop AI Speech
-  const interruptAiSpeech = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsAiSpeaking(false);
-  }, []);
-
-  // Speak AI text via selected server voice model or browser SpeechSynthesis fallback
-  const speakAiText = useCallback(
-    async (
-      text: string,
-      personality: "FRIENDLY" | "PROFESSIONAL" | "STRICT",
-      overrideVoiceId?: string
-    ) => {
-      if (speakerMuted || !text.trim()) return;
-      interruptAiSpeech();
-      setIsAiSpeaking(true);
-
-      const activeVoiceId = overrideVoiceId ?? selectedVoice;
-
-      if (!activeVoiceId.startsWith("browser:")) {
-        try {
-          const ttsRes = await fetch("/api/voice/tts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, personality, voiceId: activeVoiceId }),
-          });
-          if (ttsRes.ok) {
-            const blob = await ttsRes.blob();
-            const url = URL.createObjectURL(blob);
-            const audio = new Audio(url);
-            audio.volume = speakerVolume;
-            audioRef.current = audio;
-            audio.onended = () => {
-              setIsAiSpeaking(false);
-              URL.revokeObjectURL(url);
-            };
-            audio.onerror = () => {
-              setIsAiSpeaking(false);
-              URL.revokeObjectURL(url);
-            };
-            await audio.play();
-            return;
-          }
-        } catch {
-          // fallback to browser speechSynthesis
-        }
-      }
-
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.volume = speakerVolume;
-        utter.rate = personality === "STRICT" ? 1.06 : personality === "FRIENDLY" ? 0.98 : 1.0;
-        utter.pitch = personality === "FRIENDLY" ? 1.05 : personality === "STRICT" ? 0.92 : 1.0;
-        if (activeVoiceId.startsWith("browser:") && activeVoiceId !== "browser:default") {
-          const targetUri = activeVoiceId.slice("browser:".length);
-          const match = window.speechSynthesis
-            .getVoices()
-            .find((v) => v.voiceURI === targetUri || v.name === targetUri);
-          if (match) utter.voice = match;
-        }
-        utter.onend = () => setIsAiSpeaking(false);
-        utter.onerror = () => setIsAiSpeaking(false);
-        window.speechSynthesis.speak(utter);
-      } else {
-        setIsAiSpeaking(false);
-      }
-    },
-    [interruptAiSpeech, selectedVoice, speakerMuted, speakerVolume]
-  );
-
-  // Voice Input: Web Speech API + Web Audio RMS VAD meter
-  useEffect(() => {
-    if (!micEnabled || micMuted || isPaused) {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-      setIsListening(false);
-      setVoiceLevel(0);
-      return;
-    }
-
-    let stopped = false;
-    let audioCtx: AudioContext | null = null;
-    let micStream: MediaStream | null = null;
-    let raf = 0;
-
-    // 1. Setup AudioContext RMS meter
-    if (navigator.mediaDevices?.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then((stream) => {
-          if (stopped) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          micStream = stream;
-          audioCtx = new AudioContext();
-          const src = audioCtx.createMediaStreamSource(stream);
-          const analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 256;
-          src.connect(analyser);
-          const data = new Uint8Array(analyser.frequencyBinCount);
-
-          const loop = () => {
-            if (stopped) return;
-            analyser.getByteFrequencyData(data);
-            const avg = data.reduce((a, b) => a + b, 0) / data.length;
-            const norm = Math.min(100, Math.round((avg / 128) * 100));
-            setVoiceLevel(norm);
-            raf = requestAnimationFrame(loop);
-          };
-          raf = requestAnimationFrame(loop);
-        })
-        .catch(() => {
-          setVoiceDiag("Microphone permission denied — text response fallback active.");
-        });
-    }
-
-    // 2. Setup SpeechRecognition
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      setVoiceDiag("Browser SpeechRecognition unavailable — use text input or upload audio.");
-    } else {
-      const rec = new SR();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = "en-US";
-      recognitionRef.current = rec;
-
-      rec.onstart = () => {
-        setIsListening(true);
-        setVoiceDiag("Listening (live subtitles & VAD active)");
-      };
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      rec.onresult = (event: any) => {
-        // Barge-in: if candidate starts speaking while AI is talking, stop AI speech naturally
-        if (isAiSpeaking) {
-          interruptAiSpeech();
-        }
-        let finalSeg = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          if (event.results[i].isFinal) {
-            finalSeg += event.results[i][0].transcript + " ";
-          }
-        }
-        if (finalSeg.trim()) {
-          setDraftText((prev) => (prev ? `${prev.trim()} ${finalSeg.trim()}` : finalSeg.trim()));
-        }
-      };
-      rec.onerror = () => {
-        setIsListening(false);
-      };
-      rec.onend = () => {
-        setIsListening(false);
-        if (!stopped && micEnabled && !micMuted && !isPaused) {
-          try {
-            rec.start();
-          } catch {
-            // ignore restart race
-          }
-        }
-      };
-
-      try {
-        rec.start();
-      } catch {
-        // ignore
-      }
-    }
-
-    return () => {
-      stopped = true;
-      if (raf) cancelAnimationFrame(raf);
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-      if (micStream) micStream.getTracks().forEach((t) => t.stop());
-      if (audioCtx) audioCtx.close().catch(() => {});
-    };
-  }, [micEnabled, micMuted, isPaused]);
 
   // Turn Submission with SSE Streaming
   const sendTurn = useCallback(
@@ -622,7 +439,7 @@ export default function LiveInterviewRoomPage() {
     return <Skeleton className="h-[75vh] w-full" />;
   }
 
-  const persona = IDENTITY_MAP[session.personality];
+  const persona = INTERVIEWER_IDENTITIES[session.personality];
   const lastAiEntry = [...transcript].reverse().find((t) => t.speaker === "AI");
   const activeQuestionText = streamingAiText || lastAiEntry?.content || "Ready to begin your interview...";
 
@@ -840,6 +657,12 @@ export default function LiveInterviewRoomPage() {
                 </div>
               )}
             </div>
+
+            {interimText && (
+              <p className="text-xs italic text-indigo-400">
+                Hearing live: &ldquo;{interimText}&rdquo;
+              </p>
+            )}
 
             <Textarea
               rows={3}

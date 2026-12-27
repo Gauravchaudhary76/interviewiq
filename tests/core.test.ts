@@ -15,6 +15,7 @@ import {
   defaultGeminiVoiceForPersonality,
   pcmToWavBuffer,
 } from "@/lib/voice/voices";
+import { INTERVIEWER_IDENTITIES } from "@/lib/voice/use-voice-interview";
 
 describe("Security & Crypto", () => {
   it("encrypts and decrypts API keys with AES-256-GCM", () => {
@@ -275,6 +276,8 @@ describe("Voice Model Catalog & WAV Packaging", () => {
     expect(defaultGeminiVoiceForPersonality("FRIENDLY")).toBe("Puck");
     expect(defaultGeminiVoiceForPersonality("PROFESSIONAL")).toBe("Kore");
     expect(defaultGeminiVoiceForPersonality("STRICT")).toBe("Charon");
+    expect(INTERVIEWER_IDENTITIES.PROFESSIONAL.name).toBe("Elena Vance");
+    expect(INTERVIEWER_IDENTITIES.STRICT.name).toBe("Vikram Khanna");
   });
 
   it("wraps raw 24kHz PCM audio with a valid RIFF/WAVE header", () => {

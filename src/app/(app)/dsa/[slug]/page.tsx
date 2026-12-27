@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Editor from "@monaco-editor/react";
 import {
   Play,
@@ -15,10 +15,24 @@ import {
   Sparkles,
   ArrowLeft,
   Terminal,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Hand,
+  HelpCircle,
+  PhoneOff,
+  Radio,
 } from "lucide-react";
-import { AlertBanner, Badge, Button, Card, Input, Skeleton } from "@/components/ui/primitives";
+import { AlertBanner, Badge, Button, Card, Skeleton, Textarea } from "@/components/ui/primitives";
 import { formatDuration } from "@/lib/utils";
 import { useTheme } from "@/components/theme-provider";
+import { VoiceModelSelect } from "@/components/voice/voice-select";
+import {
+  INTERVIEWER_IDENTITIES,
+  type InterviewPersonalityType,
+  useVoiceInterview,
+} from "@/lib/voice/use-voice-interview";
 
 type Lang = "python" | "javascript" | "java" | "cpp";
 
@@ -65,8 +79,15 @@ interface AiCodeReview {
   feedback: string;
 }
 
+interface InterviewMessage {
+  speaker: "AI" | "CANDIDATE" | "SYSTEM";
+  content: string;
+  timestampSec?: number;
+}
+
 export default function DsaWorkspacePage() {
   const params = useParams<{ slug: string }>();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { theme } = useTheme();
   const slug = params.slug;
@@ -82,13 +103,56 @@ export default function DsaWorkspacePage() {
   const [execution, setExecution] = useState<ExecResult | null>(null);
   const [aiReview, setAiReview] = useState<AiCodeReview | null>(null);
 
-  // Right-panel AI Coding Interviewer
+  // Interactive AI Coding Interviewer state
   const [sessionId, setSessionId] = useState<string | null>(initialSessionId);
-  const [messages, setMessages] = useState<Array<{ speaker: string; content: string }>>([]);
+  const [personality, setPersonality] = useState<InterviewPersonalityType>("PROFESSIONAL");
+  const [messages, setMessages] = useState<InterviewMessage[]>([]);
+  const [streamingQuestion, setStreamingQuestion] = useState("");
   const [chatInput, setChatInput] = useState("");
   const [aiThinking, setAiThinking] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [completing, setCompleting] = useState(false);
+  const [autoFollowUpOnSubmit, setAutoFollowUpOnSubmit] = useState(true);
+
+  // Voice & TTS state
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [selectedVoice, setSelectedVoice] = useState("auto");
+
+  const elapsedRef = useRef(0);
+  elapsedRef.current = elapsedSec;
+  const answerStartRef = useRef(Date.now());
+  const usedVoiceRef = useRef(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const codeRef = useRef(code);
+  codeRef.current = code;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
+  const handleFinalSpeech = useCallback((segment: string) => {
+    usedVoiceRef.current = true;
+    setChatInput((prev) => (prev ? `${prev.trim()} ${segment}` : segment));
+  }, []);
+
+  const {
+    isAiSpeaking,
+    isListening,
+    interimText,
+    voiceLevel,
+    voiceDiag,
+    speakAiText,
+    interruptAiSpeech,
+  } = useVoiceInterview({
+    micEnabled,
+    micMuted,
+    isPaused: false,
+    speakerMuted,
+    speakerVolume: 0.92,
+    selectedVoice,
+    onFinalSpeech: handleFinalSpeech,
+  });
 
   useEffect(() => {
     setLoading(true);
@@ -103,10 +167,54 @@ export default function DsaWorkspacePage() {
       .finally(() => setLoading(false));
   }, [slug]);
 
+  // Load saved user voice preference & default personality
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.preference?.preferredVoice) {
+          setSelectedVoice(d.preference.preferredVoice);
+        }
+        if (d?.preference?.defaultPersonality && !initialSessionId) {
+          setPersonality(d.preference.defaultPersonality);
+        }
+      })
+      .catch(() => undefined);
+  }, [initialSessionId]);
+
+  // Hydrate existing interview session if launched via ?sessionId=...
+  useEffect(() => {
+    if (!initialSessionId) return;
+    fetch(`/api/interviews/${initialSessionId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d?.session) return;
+        const s = d.session;
+        if (s.personality) setPersonality(s.personality);
+        if (typeof s.durationSeconds === "number") setElapsedSec(s.durationSeconds);
+        if (Array.isArray(s.transcript) && s.transcript.length > 0) {
+          setMessages(
+            s.transcript.map(
+              (t: { speaker: "AI" | "CANDIDATE" | "SYSTEM"; content: string; timestampSec?: number }) => ({
+                speaker: t.speaker,
+                content: t.content,
+                timestampSec: t.timestampSec,
+              })
+            )
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, [initialSessionId]);
+
   useEffect(() => {
     const t = setInterval(() => setElapsedSec((p) => p + 1), 1000);
     return () => clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, streamingQuestion]);
 
   function handleLanguageChange(next: Lang) {
     setLanguage(next);
@@ -120,6 +228,134 @@ export default function DsaWorkspacePage() {
       setCode(problem.starterCode[language] ?? "");
       setExecution(null);
       setAiReview(null);
+    }
+  }
+
+  const ensureCodingSession = useCallback(async (): Promise<string | null> => {
+    if (sessionId) return sessionId;
+    if (!problem) return null;
+    const res = await fetch("/api/interviews", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: `DSA Interview — ${problem.title}`,
+        mode: "DSA",
+        personality,
+        difficulty: problem.difficulty,
+        durationMinutes: 35,
+        codingProblemId: problem.id,
+        voiceEnabled: true,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    setSessionId(data.session.id);
+    return data.session.id;
+  }, [sessionId, problem, personality]);
+
+  const sendToCodingInterviewer = useCallback(
+    async (
+      action: "start" | "answer" | "clarify" | "hint" | "repeat" | "code_event",
+      msg = "",
+      sidOverride?: string
+    ) => {
+      if (aiThinking) return;
+      interruptAiSpeech();
+      setAiError(null);
+      setAiThinking(true);
+      setStreamingQuestion("");
+
+      const cleanMsg = msg.trim();
+      const inputMode = usedVoiceRef.current || micEnabled ? "voice" : "text";
+      const answerDur = Math.max(3, Math.round((Date.now() - answerStartRef.current) / 1000));
+
+      try {
+        const sid = sidOverride ?? (await ensureCodingSession());
+        if (!sid) {
+          setAiError("Could not initialize coding interview session.");
+          return;
+        }
+
+        if ((action === "answer" || action === "clarify" || action === "hint") && cleanMsg) {
+          setMessages((prev) => [
+            ...prev,
+            { speaker: "CANDIDATE", content: cleanMsg, timestampSec: elapsedRef.current },
+          ]);
+          setChatInput("");
+          usedVoiceRef.current = false;
+        } else if (action === "code_event" && cleanMsg) {
+          setMessages((prev) => [
+            ...prev,
+            { speaker: "SYSTEM", content: cleanMsg, timestampSec: elapsedRef.current },
+          ]);
+        }
+
+        const res = await fetch(`/api/interviews/${sid}/turn`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action,
+            message: cleanMsg,
+            inputMode,
+            elapsedSeconds: elapsedRef.current,
+            answerDurationSeconds: answerDur,
+            latestCode: codeRef.current,
+            latestLanguage: languageRef.current,
+          }),
+        });
+
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          setAiError(d.message || d.error || "AI interviewer unavailable.");
+          return;
+        }
+
+        const reader = res.body?.getReader();
+        if (!reader) return;
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let reply = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop() ?? "";
+          for (const p of parts) {
+            const line = p.trim();
+            if (!line.startsWith("data:")) continue;
+            const payload = JSON.parse(line.replace(/^data:\s*/, ""));
+            if (payload.type === "delta") {
+              reply += payload.text;
+              setStreamingQuestion(reply);
+            } else if (payload.type === "done") {
+              const fullText = payload.fullText || reply;
+              setStreamingQuestion("");
+              setMessages((prev) => [
+                ...prev,
+                { speaker: "AI", content: fullText, timestampSec: elapsedRef.current },
+              ]);
+              answerStartRef.current = Date.now();
+              speakAiText(fullText, personality);
+            } else if (payload.type === "error") {
+              setAiError(payload.error || "Interviewer streaming failed.");
+            }
+          }
+        }
+      } finally {
+        setAiThinking(false);
+      }
+    },
+    [aiThinking, ensureCodingSession, interruptAiSpeech, micEnabled, personality, speakAiText]
+  );
+
+  async function handleStartLiveVoiceRound() {
+    setMicMuted(false);
+    setMicEnabled(true);
+    const sid = await ensureCodingSession();
+    if (sid) {
+      await sendToCodingInterviewer("start", "", sid);
     }
   }
 
@@ -143,6 +379,15 @@ export default function DsaWorkspacePage() {
       if (res.ok) {
         setExecution(data.execution);
         if (data.aiReview) setAiReview(data.aiReview);
+
+        // Trigger a live spoken interviewer follow-up when a DSA round is active
+        if (isSubmit && autoFollowUpOnSubmit && sessionId && messages.length > 0 && !aiThinking) {
+          const ex: ExecResult = data.execution;
+          const summary = `Submitted ${language} solution: ${ex.status} (${ex.passedCount}/${ex.totalCount} test cases passed in ${ex.executionTimeMs}ms).${
+            ex.stderr ? ` Error: ${ex.stderr.slice(0, 180)}` : ""
+          }`;
+          void sendToCodingInterviewer("code_event", summary, sessionId);
+        }
       } else {
         setExecution({
           status: "ERROR",
@@ -160,99 +405,25 @@ export default function DsaWorkspacePage() {
     }
   }
 
-  async function ensureCodingSession(): Promise<string | null> {
-    if (sessionId) return sessionId;
-    if (!problem) return null;
-    const res = await fetch("/api/interviews", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: `DSA Interview — ${problem.title}`,
-        mode: "DSA",
-        personality: "PROFESSIONAL",
-        difficulty: problem.difficulty,
-        durationMinutes: 35,
-        codingProblemId: problem.id,
-        voiceEnabled: false,
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    setSessionId(data.session.id);
-    return data.session.id;
-  }
-
-  async function sendToCodingInterviewer(action: "start" | "answer" | "hint", msg = "") {
-    if (aiThinking) return;
-    setAiError(null);
-    setAiThinking(true);
-
+  async function handleEndRound() {
+    if (!sessionId || completing) return;
+    interruptAiSpeech();
+    setMicEnabled(false);
+    setCompleting(true);
     try {
-      const sid = await ensureCodingSession();
-      if (!sid) {
-        setAiError("Could not initialize coding interview session.");
-        return;
-      }
-
-      if (msg.trim()) {
-        setMessages((prev) => [...prev, { speaker: "CANDIDATE", content: msg.trim() }]);
-        setChatInput("");
-      }
-
-      const res = await fetch(`/api/interviews/${sid}/turn`, {
+      const res = await fetch(`/api/interviews/${sessionId}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          message: msg.trim(),
-          inputMode: "text",
-          elapsedSeconds: elapsedSec,
-          latestCode: code,
-          latestLanguage: language,
-        }),
+        body: JSON.stringify({ durationSeconds: elapsedSec }),
       });
-
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        setAiError(d.message || d.error || "AI interviewer unavailable.");
-        return;
-      }
-
-      const reader = res.body?.getReader();
-      if (!reader) return;
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let reply = "";
-      setMessages((prev) => [...prev, { speaker: "AI", content: "" }]);
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n\n");
-        buffer = parts.pop() ?? "";
-        for (const p of parts) {
-          const line = p.trim();
-          if (!line.startsWith("data:")) continue;
-          const payload = JSON.parse(line.replace(/^data:\s*/, ""));
-          if (payload.type === "delta") {
-            reply += payload.text;
-            setMessages((prev) => {
-              const next = [...prev];
-              next[next.length - 1] = { speaker: "AI", content: reply };
-              return next;
-            });
-          } else if (payload.type === "done" && payload.fullText) {
-            setMessages((prev) => {
-              const next = [...prev];
-              next[next.length - 1] = { speaker: "AI", content: payload.fullText };
-              return next;
-            });
-          }
-        }
+      const data = await res.json();
+      if (res.ok && data.report?.id) {
+        router.push(`/reports/${data.report.id}`);
+      } else {
+        setAiError(data.error || "Failed to generate DSA interview report.");
       }
     } finally {
-      setAiThinking(false);
+      setCompleting(false);
     }
   }
 
@@ -261,12 +432,18 @@ export default function DsaWorkspacePage() {
   }
 
   const monacoLang = language === "cpp" ? "cpp" : language;
+  const persona = INTERVIEWER_IDENTITIES[personality];
+  const latestAiMessage = [...messages].reverse().find((m) => m.speaker === "AI")?.content ?? null;
+  const liveQuestionText =
+    streamingQuestion ||
+    latestAiMessage ||
+    `Click "Start Live Voice Round" to have ${persona.name} ask you live questions aloud while you speak your reasoning and code.`;
 
   return (
     <div className="space-y-3">
       {/* Top IDE Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Link href="/dsa">
             <Button size="sm" variant="ghost">
               <ArrowLeft className="h-4 w-4" /> Problems
@@ -278,15 +455,29 @@ export default function DsaWorkspacePage() {
             {problem.difficulty}
           </Badge>
         </div>
-        <div className="flex items-center gap-2 text-xs font-mono text-muted">
-          <Clock className="h-3.5 w-3.5" /> {formatDuration(elapsedSec)}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-mono text-muted px-2">
+            <Clock className="h-3.5 w-3.5" /> {formatDuration(elapsedSec)}
+          </div>
+          {sessionId && messages.length > 0 && (
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={completing}
+              onClick={handleEndRound}
+            >
+              <PhoneOff className="h-3.5 w-3.5" />{" "}
+              {completing ? "Grading Round..." : "End Round & Report"}
+            </Button>
+          )}
         </div>
       </div>
 
       {/* Multi-Panel IDE Grid */}
       <div className="grid lg:grid-cols-12 gap-3 items-stretch">
         {/* LEFT PANEL: Problem Statement, Constraints, Examples, Hints */}
-        <Card className="lg:col-span-3 p-4 space-y-4 max-h-[82vh] overflow-y-auto">
+        <Card className="lg:col-span-3 p-4 space-y-4 max-h-[84vh] overflow-y-auto">
           <div className="space-y-2">
             <h2 className="font-semibold text-sm">Problem Statement</h2>
             <p className="text-xs sm:text-sm text-muted whitespace-pre-line leading-relaxed">
@@ -334,7 +525,7 @@ export default function DsaWorkspacePage() {
         </Card>
 
         {/* CENTRE + BOTTOM PANEL: Monaco Editor + Test Execution */}
-        <div className="lg:col-span-6 flex flex-col gap-3">
+        <div className="lg:col-span-5 flex flex-col gap-3">
           <Card className="p-3 flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <select
@@ -377,6 +568,18 @@ export default function DsaWorkspacePage() {
                 }}
               />
             </div>
+
+            {sessionId && messages.length > 0 && (
+              <label className="flex items-center gap-2 text-[11px] text-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoFollowUpOnSubmit}
+                  onChange={(e) => setAutoFollowUpOnSubmit(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-indigo-600"
+                />
+                Interviewer automatically asks a live follow-up question when I click Submit
+              </label>
+            )}
           </Card>
 
           {/* BOTTOM PANEL: Execution Results & Complexity */}
@@ -452,29 +655,128 @@ export default function DsaWorkspacePage() {
           </Card>
         </div>
 
-        {/* RIGHT PANEL: AI Coding Interviewer */}
-        <Card className="lg:col-span-3 p-4 flex flex-col justify-between gap-3 max-h-[82vh]">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-sm flex items-center gap-1.5">
-                <Sparkles className="h-4 w-4 text-indigo-400" /> AI Coding Interviewer
-              </span>
-              {messages.length === 0 && (
-                <Button size="sm" onClick={() => sendToCodingInterviewer("start")} disabled={aiThinking}>
-                  Start
+        {/* RIGHT PANEL: Live Voice AI Coding Interviewer */}
+        <Card className="lg:col-span-4 p-4 flex flex-col justify-between gap-3 max-h-[84vh]">
+          {/* Interviewer Profile + Voice Bar */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center text-white font-bold text-xs shrink-0 ${
+                    isAiSpeaking ? "ring-4 ring-indigo-500/40 animate-pulse" : ""
+                  }`}
+                >
+                  {persona.initials}
+                </div>
+                <div className="min-w-0">
+                  <p className="font-semibold text-xs truncate">{persona.name}</p>
+                  <p className="text-[11px] text-muted truncate">
+                    {isAiSpeaking
+                      ? "Speaking live..."
+                      : aiThinking
+                        ? "Thinking..."
+                        : isListening
+                          ? "Listening to you..."
+                          : persona.role}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  title={speakerMuted ? "Unmute Interviewer" : "Mute Interviewer"}
+                  onClick={() => {
+                    if (!speakerMuted) interruptAiSpeech();
+                    setSpeakerMuted((m) => !m);
+                  }}
+                >
+                  {speakerMuted ? (
+                    <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
+                  )}
                 </Button>
-              )}
+                {messages.length === 0 ? (
+                  <Button
+                    size="sm"
+                    onClick={handleStartLiveVoiceRound}
+                    disabled={aiThinking}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Start Live Round
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={aiThinking}
+                    onClick={() => sendToCodingInterviewer("repeat")}
+                    title="Repeat last live question aloud"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Repeat
+                  </Button>
+                )}
+              </div>
             </div>
-            <p className="text-[11px] text-muted">
-              Explains zero spoilers. Probes your approach, complexity, and edge cases based on your live code.
-            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              {!sessionId && (
+                <select
+                  value={personality}
+                  onChange={(e) => setPersonality(e.target.value as InterviewPersonalityType)}
+                  aria-label="Interviewer Personality"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700/80 bg-white dark:bg-[#090e1a] px-2.5 py-1.5 text-[11px]"
+                >
+                  <option value="FRIENDLY">Friendly Mentor</option>
+                  <option value="PROFESSIONAL">Professional</option>
+                  <option value="STRICT">Strict Staff Eng</option>
+                </select>
+              )}
+              <div className={sessionId ? "col-span-2" : ""}>
+                <VoiceModelSelect
+                  value={selectedVoice}
+                  onChange={(v) => {
+                    setSelectedVoice(v);
+                    fetch("/api/settings", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ preferredVoice: v }),
+                    }).catch(() => undefined);
+                  }}
+                  ariaLabel="DSA Interviewer Voice Model"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700/80 bg-white dark:bg-[#090e1a] px-2.5 py-1.5 text-[11px]"
+                />
+              </div>
+            </div>
+
             {aiError && <AlertBanner tone="warning" message={aiError} />}
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-[260px]">
+          {/* Pinned LIVE QUESTION Spotlight */}
+          <div className="rounded-xl border border-indigo-500/35 bg-gradient-to-br from-indigo-500/10 to-cyan-500/5 p-3 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
+                <Radio className={`h-3 w-3 ${isAiSpeaking || messages.length > 0 ? "text-emerald-400 animate-pulse" : ""}`} />
+                Live Interview Question
+              </span>
+              {isAiSpeaking && (
+                <Button size="sm" variant="danger" onClick={interruptAiSpeech}>
+                  <Hand className="h-3 w-3" /> Interrupt
+                </Button>
+              )}
+            </div>
+            <p className="text-xs sm:text-sm font-medium leading-relaxed">
+              {liveQuestionText}
+            </p>
+          </div>
+
+          {/* Conversation History */}
+          <div className="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[160px]">
             {messages.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 p-4 text-xs text-muted text-center">
-                Click &ldquo;Start&rdquo; to walk through your intuition and approach with the AI coding interviewer.
+                Enable your microphone and click &ldquo;Start Live Round&rdquo;. Your AI interviewer will speak live questions while you explain your approach and write code.
               </div>
             ) : (
               messages.map((m, idx) => (
@@ -483,43 +785,129 @@ export default function DsaWorkspacePage() {
                   className={`rounded-xl p-2.5 text-xs leading-relaxed ${
                     m.speaker === "AI"
                       ? "bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
-                      : "bg-indigo-500/15 border border-indigo-500/25 ml-4"
+                      : m.speaker === "SYSTEM"
+                        ? "bg-cyan-500/10 border border-cyan-500/20 text-[11px] font-mono"
+                        : "bg-indigo-500/15 border border-indigo-500/25 ml-4"
                   }`}
                 >
-                  <p className="font-semibold text-[10px] text-muted mb-0.5">
-                    {m.speaker === "AI" ? "Interviewer" : "You"}
+                  <p className="font-semibold text-[10px] text-muted mb-0.5 flex justify-between">
+                    <span>
+                      {m.speaker === "AI"
+                        ? persona.name
+                        : m.speaker === "SYSTEM"
+                          ? "IDE Execution"
+                          : "You (Spoken/Typed)"}
+                    </span>
+                    {typeof m.timestampSec === "number" && (
+                      <span className="font-mono">{formatDuration(m.timestampSec)}</span>
+                    )}
                   </p>
                   {m.content || "..."}
                 </div>
               ))
             )}
+            <div ref={chatEndRef} />
           </div>
 
+          {/* Candidate Live Speech + Text Controls */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               if (chatInput.trim()) sendToCodingInterviewer("answer", chatInput);
             }}
-            className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800"
+            className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800 shrink-0"
           >
-            <Input
-              placeholder="Explain your approach or complexity..."
+            {/* Mic Bar + VAD Level */}
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+              <div className="flex items-center gap-2 min-w-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={micEnabled && !micMuted ? "secondary" : "outline"}
+                  onClick={() => {
+                    if (!micEnabled) {
+                      setMicEnabled(true);
+                      setMicMuted(false);
+                    } else {
+                      setMicMuted((m) => !m);
+                    }
+                  }}
+                >
+                  {micEnabled && !micMuted ? (
+                    <>
+                      <Mic className="h-3.5 w-3.5 text-emerald-400" /> Mic Live
+                    </>
+                  ) : (
+                    <>
+                      <MicOff className="h-3.5 w-3.5 text-rose-400" /> Enable Mic
+                    </>
+                  )}
+                </Button>
+                <span className="truncate">{voiceDiag}</span>
+              </div>
+              {micEnabled && !micMuted && (
+                <div className="w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden shrink-0">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-75"
+                    style={{ width: `${voiceLevel}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {interimText && (
+              <p className="text-[11px] italic text-indigo-400">
+                Hearing live: &ldquo;{interimText}&rdquo;
+              </p>
+            )}
+
+            <Textarea
+              rows={2}
+              placeholder={
+                micEnabled && !micMuted
+                  ? "Speak your approach, complexity, or answer — appears live here..."
+                  : "Enable mic to speak, or type your explanation / complexity..."
+              }
               value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
+              onChange={(e) => {
+                usedVoiceRef.current = false;
+                setChatInput(e.target.value);
+              }}
               disabled={aiThinking}
             />
-            <div className="flex gap-2">
+
+            <div className="flex flex-wrap gap-1.5">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 disabled={aiThinking}
-                onClick={() => sendToCodingInterviewer("hint")}
+                onClick={() =>
+                  sendToCodingInterviewer(
+                    "clarify",
+                    chatInput || "Could you clarify the constraints or edge case expectations?"
+                  )
+                }
+              >
+                <HelpCircle className="h-3.5 w-3.5" /> Clarify
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={aiThinking}
+                onClick={() => sendToCodingInterviewer("hint", chatInput)}
               >
                 <Lightbulb className="h-3.5 w-3.5" /> Nudge
               </Button>
-              <Button type="submit" size="sm" className="flex-1" disabled={!chatInput.trim() || aiThinking}>
-                {aiThinking ? "Thinking..." : "Send"}
+              <Button
+                type="submit"
+                size="sm"
+                className="flex-1"
+                disabled={!chatInput.trim() || aiThinking}
+              >
+                <Send className="h-3.5 w-3.5" />{" "}
+                {aiThinking ? "Thinking..." : "Send Spoken Answer"}
               </Button>
             </div>
           </form>
