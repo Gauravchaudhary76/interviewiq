@@ -6,7 +6,7 @@ import { extractBasicResumeStructure } from "@/lib/resume/analyzer";
 import { analyzeSpeechTelemetry, buildStagePlan } from "@/lib/interviewer/prompts";
 import { DSA_TOPICS, SEED_PROBLEMS } from "@/lib/dsa/problems-data";
 import { checkCodeSafety, executeDsaCode } from "@/lib/sandbox/executor";
-import { ensureDbReady } from "@/lib/db";
+import { ensureDbReady, normalizePostgresPoolUrl } from "@/lib/db";
 import { parseGitHubRepoUrl } from "@/lib/github/client";
 import { extractBasicRepoMetadata } from "@/lib/github/analyzer";
 import { computeLongTermWeaknessMetrics } from "@/lib/coach/engine";
@@ -288,5 +288,17 @@ describe("Voice Model Catalog & WAV Packaging", () => {
     expect(wav.subarray(8, 12).toString("ascii")).toBe("WAVE");
     expect(wav.readUInt32LE(24)).toBe(24000);
     expect(wav.readUInt32LE(40)).toBe(pcm.length);
+  });
+});
+
+describe("Database Pooler Normalization", () => {
+  it("switches Supabase Session Pooler (5432) to Transaction Pooler (6543)", () => {
+    const sessionUrl =
+      "postgresql://user.ref:pass@aws-0-ap-south-1.pooler.supabase.com:5432/postgres";
+    const normalized = normalizePostgresPoolUrl(sessionUrl);
+    expect(normalized).toContain(":6543/postgres");
+
+    const localUrl = "postgresql://postgres:pass@localhost:5432/interviewiq";
+    expect(normalizePostgresPoolUrl(localUrl)).toBe(localUrl);
   });
 });

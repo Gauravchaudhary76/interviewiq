@@ -76,13 +76,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS "CoachProfile_userId_key" ON "CoachProfile"("u
 ALTER TABLE "UserPreference" ADD COLUMN IF NOT EXISTS "preferredVoice" TEXT NOT NULL DEFAULT 'auto';
 `;
 
+export function normalizePostgresPoolUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.hostname.endsWith(".pooler.supabase.com") &&
+      (parsed.port === "5432" || !parsed.port)
+    ) {
+      parsed.port = "6543";
+      return parsed.toString();
+    }
+  } catch {
+    // Keep original URL if URL parsing fails
+  }
+  return rawUrl;
+}
+
 function getPostgresConnectionString(): string | undefined {
   const url =
     process.env.DATABASE_URL_POOLED ||
     process.env.POSTGRES_PRISMA_URL ||
     process.env.DATABASE_URL;
   if (url && (url.startsWith("postgresql://") || url.startsWith("postgres://"))) {
-    return url;
+    return normalizePostgresPoolUrl(url);
   }
   return undefined;
 }
@@ -100,10 +116,15 @@ function getOrCreatePrisma(): PrismaClient {
 
   if (pgUrl) {
     const isLocal = pgUrl.includes("localhost") || pgUrl.includes("127.0.0.1");
+    const isServerless = Boolean(process.env.VERCEL);
     const pool =
       globalForDb.pgPool ??
       new Pool({
         connectionString: pgUrl,
+        max: isServerless ? 2 : 5,
+        idleTimeoutMillis: isServerless ? 3000 : 15000,
+        connectionTimeoutMillis: 10000,
+        allowExitOnIdle: isServerless,
         ssl: isLocal ? undefined : { rejectUnauthorized: false },
       });
     globalForDb.pgPool = pool;
