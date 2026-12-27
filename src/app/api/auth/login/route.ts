@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { ensureDbReady } from "@/lib/db";
+import { ensureDbReady, getDatabaseMode } from "@/lib/db";
 import { setSessionCookie, signSessionToken, verifyPassword } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -35,6 +35,15 @@ export async function POST(req: NextRequest) {
     });
 
     if (!user) {
+      if (Boolean(process.env.VERCEL) && getDatabaseMode() === "pglite") {
+        return NextResponse.json(
+          {
+            error:
+              "Account not found in temporary serverless storage (no cloud DATABASE_URL is connected in Vercel yet). Please click 'Create an account' to start, or connect a PostgreSQL DATABASE_URL in Vercel.",
+          },
+          { status: 401 }
+        );
+      }
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 

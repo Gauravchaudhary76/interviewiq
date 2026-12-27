@@ -256,6 +256,7 @@ export async function getIntegrationStatus(userId?: string) {
   return {
     database: {
       mode: getDatabaseMode(),
+      ephemeralServerless: Boolean(process.env.VERCEL) && getDatabaseMode() === "pglite",
       status: "connected",
     },
     ai: {

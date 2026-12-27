@@ -1,17 +1,27 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Sparkles, ArrowRight } from "lucide-react";
 import { AlertBanner, Button, Card, Input } from "@/components/ui/primitives";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ephemeralNotice, setEphemeralNotice] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/config/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.database?.ephemeralServerless) {
+          setEphemeralNotice(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -28,8 +38,7 @@ export default function LoginPage() {
         setError(data.error || "Sign in failed.");
         return;
       }
-      router.push("/dashboard");
-      router.refresh();
+      window.location.assign("/dashboard");
     } catch {
       setError("Network error while signing in.");
     } finally {
@@ -50,6 +59,13 @@ export default function LoginPage() {
           <h1 className="text-2xl font-bold tracking-tight">Welcome back</h1>
           <p className="text-sm text-muted">Sign in to continue your interview preparation.</p>
         </div>
+
+        {ephemeralNotice && (
+          <AlertBanner
+            tone="info"
+            message="Temporary serverless database is active (no cloud DATABASE_URL set in Vercel). If you haven't created an account on this deployment yet, click Create an account below."
+          />
+        )}
 
         {error && <AlertBanner tone="error" message={error} />}
 
