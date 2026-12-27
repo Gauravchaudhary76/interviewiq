@@ -93,15 +93,28 @@ interface DetailedReport {
   };
 }
 
+interface LongTermContext {
+  completedInterviewsCount: number;
+  scoreDelta: number | null;
+  recurringMistakes: Array<{ topic: string; count: number }>;
+  weakTopics: Array<{ topic: string; occurrences: number }>;
+  improvingTopics: string[];
+  coachSummary: string | null;
+}
+
 export default function PerformanceReportDetailPage() {
   const params = useParams<{ id: string }>();
   const [report, setReport] = useState<DetailedReport | null>(null);
+  const [longTerm, setLongTerm] = useState<LongTermContext | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetch(`/api/reports/${params.id}`)
       .then((r) => r.json())
-      .then((d) => setReport(d.report ?? null))
+      .then((d) => {
+        setReport(d.report ?? null);
+        setLongTerm(d.longTermContext ?? null);
+      })
       .finally(() => setLoading(false));
   }, [params.id]);
 
@@ -356,6 +369,61 @@ export default function PerformanceReportDetailPage() {
           </div>
         </Card>
       </div>
+
+      {longTerm && (
+        <Card className="p-6 space-y-4 border-indigo-500/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-semibold text-base">Long-Term Weakness &amp; Improvement Context</h3>
+              <p className="text-xs text-muted">
+                Aggregated across {longTerm.completedInterviewsCount} completed interview(s)
+              </p>
+            </div>
+            <Link href="/learning">
+              <Button size="sm" variant="outline">Open AI Coach &amp; Roadmap</Button>
+            </Link>
+          </div>
+          {longTerm.coachSummary && (
+            <p className="text-sm text-muted leading-relaxed">{longTerm.coachSummary}</p>
+          )}
+          <div className="grid sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-xl bg-slate-100 dark:bg-slate-900/70 p-3 space-y-1">
+              <p className="font-semibold text-rose-400">Most Frequent Mistakes</p>
+              {longTerm.recurringMistakes.length === 0 ? (
+                <p className="text-muted">None recurring yet.</p>
+              ) : (
+                longTerm.recurringMistakes.slice(0, 3).map((m) => (
+                  <p key={m.topic}>{m.topic} ({m.count}x)</p>
+                ))
+              )}
+            </div>
+            <div className="rounded-xl bg-slate-100 dark:bg-slate-900/70 p-3 space-y-1">
+              <p className="font-semibold text-emerald-400">Topics Showing Improvement</p>
+              {longTerm.improvingTopics.length === 0 ? (
+                <p className="text-muted">Needs 2+ interviews to compare.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {longTerm.improvingTopics.map((t) => (
+                    <Badge key={t} tone="emerald">{t}</Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="rounded-xl bg-slate-100 dark:bg-slate-900/70 p-3 space-y-1">
+              <p className="font-semibold text-amber-400">Persistent Weak Areas</p>
+              {longTerm.weakTopics.length === 0 ? (
+                <p className="text-muted">No persistent weak areas.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {longTerm.weakTopics.slice(0, 4).map((w) => (
+                    <Badge key={w.topic} tone="amber">{w.topic} ({w.occurrences}x)</Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

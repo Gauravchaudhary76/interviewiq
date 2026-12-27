@@ -3,9 +3,10 @@ import { z } from "zod";
 import { ensureDbReady } from "@/lib/db";
 import { requireApiUser } from "@/lib/require-user";
 import { AiConfigurationError, generateTextAi } from "@/lib/ai/provider";
+import { computeLongTermWeaknessMetrics, refreshCoachProfile } from "@/lib/coach/engine";
 
 const saveQuestionSchema = z.object({
-  action: z.enum(["save", "coach", "toggle_rec"]),
+  action: z.enum(["save", "coach", "toggle_rec", "regenerate_coach"]),
   category: z.string().max(60).optional(),
   topic: z.string().max(120).optional(),
   question: z.string().max(2000).optional(),
@@ -19,25 +20,39 @@ export async function GET() {
   if (!auth.ok) return auth.response;
 
   const db = await ensureDbReady();
-  const [recommendations, savedQuestions, preferences, reports] = await Promise.all([
-    db.learningRecommendation.findMany({
-      where: { userId: auth.user.userId },
-      orderBy: [{ completed: "asc" }, { createdAt: "desc" }],
-    }),
-    db.savedQuestion.findMany({
-      where: { userId: auth.user.userId },
-      orderBy: { createdAt: "desc" },
-    }),
-    db.userPreference.findUnique({
-      where: { userId: auth.user.userId },
-    }),
-    db.interviewReport.findMany({
-      where: { session: { userId: auth.user.userId } },
-      select: { weakTopics: true },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-    }),
-  ]);
+  const [recommendations, savedQuestions, preferences, reports, existingCoach, longTermMetrics] =
+    await Promise.all([
+      db.learningRecommendation.findMany({
+        where: { userId: auth.user.userId },
+        orderBy: [{ completed: "asc" }, { createdAt: "desc" }],
+      }),
+      db.savedQuestion.findMany({
+        where: { userId: auth.user.userId },
+        orderBy: { createdAt: "desc" },
+      }),
+      db.userPreference.findUnique({
+        where: { userId: auth.user.userId },
+      }),
+      db.interviewReport.findMany({
+        where: { session: { userId: auth.user.userId } },
+        select: { weakTopics: true },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+      db.coachProfile.findUnique({
+        where: { userId: auth.user.userId },
+      }),
+      computeLongTermWeaknessMetrics(auth.user.userId),
+    ]);
+
+  let coachProfile = existingCoach;
+  if (!coachProfile && (longTermMetrics.completedInterviewsCount > 0 || longTermMetrics.dsaDifficulties.totalSubmissions > 0)) {
+    const refreshed = await refreshCoachProfile({
+      userId: auth.user.userId,
+      replaceRecommendations: false,
+    });
+    coachProfile = refreshed.coachProfile;
+  }
 
   const weakTopics = Array.from(
     new Set(
@@ -52,6 +67,8 @@ export async function GET() {
     savedQuestions,
     weakTopics,
     dailyGoalMinutes: preferences?.dailyGoalMinutes ?? 30,
+    coachProfile,
+    longTermMetrics,
   });
 }
 
@@ -67,6 +84,14 @@ export async function POST(req: NextRequest) {
 
   const db = await ensureDbReady();
   const data = parsed.data;
+
+  if (data.action === "regenerate_coach") {
+    const refreshed = await refreshCoachProfile({
+      userId: auth.user.userId,
+      replaceRecommendations: true,
+    });
+    return NextResponse.json(refreshed);
+  }
 
   if (data.action === "toggle_rec" && data.recommendationId) {
     const rec = await db.learningRecommendation.findFirst({

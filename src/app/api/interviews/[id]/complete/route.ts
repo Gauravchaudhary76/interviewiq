@@ -3,6 +3,7 @@ import { ensureDbReady } from "@/lib/db";
 import { requireApiUser } from "@/lib/require-user";
 import { AiConfigurationError } from "@/lib/ai/provider";
 import { generateFullInterviewReport } from "@/lib/interviewer/evaluator";
+import { refreshCoachProfile } from "@/lib/coach/engine";
 
 export async function POST(
   req: NextRequest,
@@ -173,6 +174,12 @@ export async function POST(
         })),
       });
     }
+
+    // Refresh long-term AI Coach memory across all sessions
+    await refreshCoachProfile({
+      userId: auth.user.userId,
+      replaceRecommendations: false,
+    }).catch((e) => console.error("Coach refresh error:", e));
 
     return NextResponse.json({ report });
   } catch (err) {

@@ -177,6 +177,7 @@ export interface InterviewContextInput {
   customTopics: string[];
   learningMode: boolean;
   resumeSummary?: string | null;
+  repoSummary?: string | null;
   whiteboardSummary?: string | null;
   dsaSummary?: string | null;
 }
@@ -207,6 +208,7 @@ SESSION STATE:
 
 ${ctx.jobDescription ? `TARGET JOB DESCRIPTION:\n${ctx.jobDescription.slice(0, 2500)}\n` : ""}
 ${ctx.resumeSummary ? `CANDIDATE RESUME CONTEXT (Use directly in questioning):\n${ctx.resumeSummary}\n` : ""}
+${ctx.repoSummary ? `CANDIDATE GITHUB REPOSITORY CONTEXT (Reference actual files, architecture, dependencies, DB design, error handling, optimisation, and security directly):\n${ctx.repoSummary}\n` : ""}
 ${ctx.whiteboardSummary ? `LIVE SYSTEM DESIGN WHITEBOARD STATE:\n${ctx.whiteboardSummary}\n` : ""}
 ${ctx.dsaSummary ? `ACTIVE CODING PROBLEM & CODE CONTEXT:\n${ctx.dsaSummary}\n` : ""}
 

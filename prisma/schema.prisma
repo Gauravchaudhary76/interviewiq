@@ -76,6 +76,9 @@ model User {
   recommendations   LearningRecommendation[]
   savedQuestions    SavedQuestion[]
   recordings        RecordingMetadata[]
+  githubConnection  GitHubConnection?
+  githubRepos       GitHubRepository[]
+  coachProfile      CoachProfile?
 }
 
 model UserProfile {
@@ -197,6 +200,7 @@ model InterviewSession {
   userId            String
   configId          String
   resumeId          String?
+  githubRepoId      String?
   codingProblemId   String?
   title             String
   mode              InterviewMode
@@ -222,6 +226,7 @@ model InterviewSession {
   user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   config          InterviewConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
   resume          Resume?                @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  githubRepo      GitHubRepository?      @relation(fields: [githubRepoId], references: [id], onDelete: SetNull)
   codingProblem   CodingProblem?         @relation(fields: [codingProblemId], references: [id], onDelete: SetNull)
   questions       InterviewQuestion[]
   responses       CandidateResponse[]
@@ -449,4 +454,63 @@ model RecordingMetadata {
 
   session InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model GitHubConnection {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  githubId       String
+  username       String
+  avatarUrl      String?
+  profileUrl     String?
+  encryptedToken String
+  scopes         String   @default("read:user")
+  connectedAt    DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model GitHubRepository {
+  id              String   @id @default(cuid())
+  userId          String
+  fullName        String
+  name            String
+  owner           String
+  htmlUrl         String
+  description     String?
+  defaultBranch   String   @default("main")
+  isPrivate       Boolean  @default(false)
+  primaryLanguage String?
+  starsCount      Int      @default(0)
+  sourceType      String   @default("public_url") // oauth | public_url
+  analyzedWithAI  Boolean  @default(false)
+  analysis        Json     @default("{}")
+  analyzedAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions InterviewSession[]
+
+  @@unique([userId, fullName])
+}
+
+model CoachProfile {
+  id                      String    @id @default(cuid())
+  userId                  String    @unique
+  recurringMistakes       Json      @default("[]")
+  weakTopics              Json      @default("[]")
+  improvingTopics         Json      @default("[]")
+  practiceTopics          Json      @default("[]")
+  dsaDifficulties         Json      @default("{}")
+  communicationWeaknesses Json      @default("[]")
+  hintDependencyRate      Int       @default(0)
+  smartNextActivity       Json      @default("{}")
+  coachSummary            String?
+  roadmapDays             Json      @default("[]")
+  lastSynthesizedAt       DateTime?
+  updatedAt               DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

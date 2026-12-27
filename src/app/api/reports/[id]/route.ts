@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureDbReady } from "@/lib/db";
 import { requireApiUser } from "@/lib/require-user";
+import { computeLongTermWeaknessMetrics } from "@/lib/coach/engine";
 
 export async function GET(
   _req: NextRequest,
@@ -38,5 +39,20 @@ export async function GET(
     return NextResponse.json({ error: "Performance report not found." }, { status: 404 });
   }
 
-  return NextResponse.json({ report });
+  const [longTermMetrics, coachProfile] = await Promise.all([
+    computeLongTermWeaknessMetrics(auth.user.userId),
+    db.coachProfile.findUnique({
+      where: { userId: auth.user.userId },
+      select: { coachSummary: true, smartNextActivity: true },
+    }),
+  ]);
+
+  return NextResponse.json({
+    report,
+    longTermContext: {
+      ...longTermMetrics,
+      coachSummary: coachProfile?.coachSummary ?? null,
+      smartNextActivity: coachProfile?.smartNextActivity ?? null,
+    },
+  });
 }

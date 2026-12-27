@@ -23,6 +23,7 @@ const createInterviewSchema = z.object({
   jobDescription: z.string().trim().max(8000).optional().nullable(),
   customTopics: z.array(z.string().trim().max(60)).max(15).default([]),
   resumeId: z.string().optional().nullable(),
+  githubRepoId: z.string().optional().nullable(),
   codingProblemId: z.string().optional().nullable(),
   voiceEnabled: z.boolean().default(true),
   cameraEnabled: z.boolean().default(false),
@@ -87,6 +88,15 @@ export async function POST(req: NextRequest) {
       if (resume) validResumeId = resume.id;
     }
 
+    let validGithubRepoId: string | null = null;
+    if (data.githubRepoId) {
+      const repo = await db.gitHubRepository.findFirst({
+        where: { id: data.githubRepoId, userId: auth.user.userId },
+        select: { id: true },
+      });
+      if (repo) validGithubRepoId = repo.id;
+    }
+
     const stagePlan = buildStagePlan(data.mode, data.durationMinutes);
     const defaultTitle =
       data.title ||
@@ -116,6 +126,7 @@ export async function POST(req: NextRequest) {
         userId: auth.user.userId,
         configId: config.id,
         resumeId: validResumeId,
+        githubRepoId: validGithubRepoId,
         codingProblemId: data.codingProblemId ?? null,
         title: defaultTitle,
         mode: data.mode,
@@ -130,6 +141,7 @@ export async function POST(req: NextRequest) {
       include: {
         config: true,
         resume: { include: { analysis: true } },
+        githubRepo: true,
         codingProblem: true,
       },
     });

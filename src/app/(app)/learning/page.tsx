@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   BookOpen,
   CheckCircle2,
@@ -10,6 +11,10 @@ import {
   Trash2,
   AlertTriangle,
   GraduationCap,
+  RefreshCw,
+  TrendingUp,
+  Play,
+  Brain,
 } from "lucide-react";
 import {
   AlertBanner,
@@ -30,7 +35,35 @@ const CURATED_TOPICS = [
   { category: "HR", topic: "STAR Conflict Resolution", q: "Tell me about a time you disagreed with a teammate on a technical decision." },
 ];
 
+interface CoachProfileData {
+  coachSummary: string | null;
+  smartNextActivity?: {
+    recommendedMode?: string;
+    title?: string;
+    reason?: string;
+    targetTopics?: string[];
+  };
+}
+
+interface LongTermMetricsData {
+  completedInterviewsCount: number;
+  scoreDelta: number | null;
+  recurringMistakes: Array<{ topic: string; count: number; latestEvidence: string }>;
+  weakTopics: Array<{ topic: string; occurrences: number }>;
+  improvingTopics: string[];
+  practiceTopics: string[];
+  dsaDifficulties: {
+    totalSubmissions: number;
+    passedCount: number;
+    passRate: number | null;
+    hintDependencyRate: number;
+    strugglingTopics: string[];
+  };
+  communicationWeaknesses: string[];
+}
+
 export default function LearningCentrePage() {
+  const router = useRouter();
   const [recommendations, setRecommendations] = useState<
     Array<{ id: string; topic: string; category: string; priority: string; reason: string; actionItems: string[]; completed: boolean }>
   >([]);
@@ -39,6 +72,10 @@ export default function LearningCentrePage() {
   >([]);
   const [weakTopics, setWeakTopics] = useState<string[]>([]);
   const [dailyGoal, setDailyGoal] = useState(30);
+  const [coachProfile, setCoachProfile] = useState<CoachProfileData | null>(null);
+  const [longTermMetrics, setLongTermMetrics] = useState<LongTermMetricsData | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
+  const [launchingSmart, setLaunchingSmart] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Learning Mode AI Coach (separate from strict interview mode!)
@@ -60,9 +97,61 @@ export default function LearningCentrePage() {
         setSavedQuestions(d.savedQuestions ?? []);
         setWeakTopics(d.weakTopics ?? []);
         setDailyGoal(d.dailyGoalMinutes ?? 30);
+        setCoachProfile(d.coachProfile ?? null);
+        setLongTermMetrics(d.longTermMetrics ?? null);
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function regenerateCoach() {
+    setRegenerating(true);
+    setCoachError(null);
+    try {
+      const res = await fetch("/api/learning", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "regenerate_coach" }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.warning) setCoachError(d.warning);
+        await load();
+      }
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
+  async function launchSmartActivity() {
+    const mode = coachProfile?.smartNextActivity?.recommendedMode;
+    if (!mode) {
+      router.push("/interviews");
+      return;
+    }
+    setLaunchingSmart(true);
+    try {
+      const res = await fetch("/api/interviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: coachProfile?.smartNextActivity?.title || `Coach Practice — ${mode}`,
+          mode,
+          personality: "PROFESSIONAL",
+          difficulty: "ADAPTIVE",
+          durationMinutes: 25,
+          customTopics: coachProfile?.smartNextActivity?.targetTopics ?? [],
+        }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        router.push(`/interviews/${d.session.id}`);
+      } else {
+        router.push("/interviews");
+      }
+    } finally {
+      setLaunchingSmart(false);
     }
   }
 
@@ -132,11 +221,123 @@ export default function LearningCentrePage() {
             <BookOpen className="h-7 w-7 text-cyan-400" /> Personalized Learning Centre
           </h1>
           <p className="text-sm text-muted mt-1">
-            Targeted study plans, past interview mistakes, and guided Learning Mode coaching (separate from strict interview simulations).
+            Persistent AI Personal Coach memory, adaptive study plans, weakness tracking, and guided Learning Mode coaching.
           </p>
         </div>
-        <Badge tone="emerald">Daily Practice Goal: {dailyGoal} mins</Badge>
+        <div className="flex items-center gap-2">
+          <Badge tone="emerald">Daily Goal: {dailyGoal} mins</Badge>
+          <Button size="sm" variant="outline" onClick={regenerateCoach} disabled={regenerating}>
+            <RefreshCw className={`h-3.5 w-3.5 ${regenerating ? "animate-spin" : ""}`} />
+            {regenerating ? "Refreshing Coach..." : "Regenerate Plan"}
+          </Button>
+        </div>
       </div>
+
+      {/* Persistent AI Personal Coach & Long-Term Weakness Tracking */}
+      <Card className="p-6 space-y-5 border-indigo-500/30 bg-gradient-to-br from-indigo-500/5 to-cyan-500/5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-3xl">
+            <div className="flex items-center gap-2">
+              <Brain className="h-5 w-5 text-indigo-400" />
+              <h2 className="font-semibold text-base">AI Personal Coach — Long-Term Memory</h2>
+              {longTermMetrics && (
+                <Badge tone="indigo">
+                  {longTermMetrics.completedInterviewsCount} interview(s) analyzed
+                </Badge>
+              )}
+              {longTermMetrics?.scoreDelta !== null && longTermMetrics?.scoreDelta !== undefined && (
+                <Badge tone={longTermMetrics.scoreDelta >= 0 ? "emerald" : "amber"}>
+                  {longTermMetrics.scoreDelta >= 0 ? `+${longTermMetrics.scoreDelta}` : longTermMetrics.scoreDelta} pts trend
+                </Badge>
+              )}
+            </div>
+            <p className="text-sm text-muted leading-relaxed">
+              {coachProfile?.coachSummary ||
+                "Complete interviews or DSA submissions to build persistent coaching memory across your recurring mistakes, improving topics, and practice priorities."}
+            </p>
+          </div>
+
+          {coachProfile?.smartNextActivity?.title && (
+            <div className="rounded-xl border border-indigo-500/30 bg-white/70 dark:bg-[#090e1a]/90 p-3.5 lg:max-w-sm space-y-2 shrink-0">
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-cyan-400">
+                Smart Next Recommended Activity
+              </p>
+              <p className="text-sm font-semibold">{coachProfile.smartNextActivity.title}</p>
+              <p className="text-xs text-muted">{coachProfile.smartNextActivity.reason}</p>
+              <Button size="sm" className="w-full" onClick={launchSmartActivity} disabled={launchingSmart}>
+                <Play className="h-3.5 w-3.5" />
+                {launchingSmart
+                  ? "Starting Session..."
+                  : `Start ${coachProfile.smartNextActivity.recommendedMode?.replace(/_/g, " ") ?? "Recommended"} Practice`}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {longTermMetrics && (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800/80">
+            <div className="rounded-xl bg-white/60 dark:bg-[#090e1a]/70 p-3.5 space-y-1.5">
+              <p className="text-xs font-semibold text-rose-400">Frequent Mistakes</p>
+              {longTermMetrics.recurringMistakes.length === 0 ? (
+                <p className="text-xs text-muted">No recurring mistakes logged yet.</p>
+              ) : (
+                longTermMetrics.recurringMistakes.slice(0, 3).map((m) => (
+                  <p key={m.topic} className="text-xs">
+                    <span className="font-medium">{m.topic}</span>{" "}
+                    <span className="text-muted">({m.count}x)</span>
+                  </p>
+                ))
+              )}
+            </div>
+
+            <div className="rounded-xl bg-white/60 dark:bg-[#090e1a]/70 p-3.5 space-y-1.5">
+              <p className="text-xs font-semibold text-emerald-400 flex items-center gap-1">
+                <TrendingUp className="h-3.5 w-3.5" /> Improving Topics
+              </p>
+              {longTermMetrics.improvingTopics.length === 0 ? (
+                <p className="text-xs text-muted">Complete 2+ interviews to track topic recovery.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {longTermMetrics.improvingTopics.map((t) => (
+                    <Badge key={t} tone="emerald">{t}</Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-white/60 dark:bg-[#090e1a]/70 p-3.5 space-y-1.5">
+              <p className="text-xs font-semibold text-amber-400">Needs More Practice</p>
+              {longTermMetrics.practiceTopics.length === 0 ? (
+                <p className="text-xs text-muted">No priority practice topics flagged.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {longTermMetrics.practiceTopics.slice(0, 4).map((t) => (
+                    <Badge key={t} tone="amber">{t}</Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-white/60 dark:bg-[#090e1a]/70 p-3.5 space-y-1.5">
+              <p className="text-xs font-semibold text-cyan-400">DSA &amp; Hint Signals</p>
+              <p className="text-xs text-muted">
+                Pass Rate:{" "}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {longTermMetrics.dsaDifficulties.passRate !== null
+                    ? `${longTermMetrics.dsaDifficulties.passRate}%`
+                    : "—"}
+                </strong>
+              </p>
+              <p className="text-xs text-muted">
+                Hint Dependency:{" "}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {longTermMetrics.dsaDifficulties.hintDependencyRate}%
+                </strong>
+              </p>
+            </div>
+          </div>
+        )}
+      </Card>
 
       {weakTopics.length > 0 && (
         <Card className="p-4 flex flex-wrap items-center gap-2 border-amber-500/25">

@@ -153,6 +153,7 @@ CREATE TABLE "InterviewSession" (
     "userId" TEXT NOT NULL,
     "configId" TEXT NOT NULL,
     "resumeId" TEXT,
+    "githubRepoId" TEXT,
     "codingProblemId" TEXT,
     "title" TEXT NOT NULL,
     "mode" "InterviewMode" NOT NULL,
@@ -402,6 +403,65 @@ CREATE TABLE "RecordingMetadata" (
     CONSTRAINT "RecordingMetadata_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "GitHubConnection" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "githubId" TEXT NOT NULL,
+    "username" TEXT NOT NULL,
+    "avatarUrl" TEXT,
+    "profileUrl" TEXT,
+    "encryptedToken" TEXT NOT NULL,
+    "scopes" TEXT NOT NULL DEFAULT 'read:user',
+    "connectedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "GitHubConnection_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "GitHubRepository" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "fullName" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "owner" TEXT NOT NULL,
+    "htmlUrl" TEXT NOT NULL,
+    "description" TEXT,
+    "defaultBranch" TEXT NOT NULL DEFAULT 'main',
+    "isPrivate" BOOLEAN NOT NULL DEFAULT false,
+    "primaryLanguage" TEXT,
+    "starsCount" INTEGER NOT NULL DEFAULT 0,
+    "sourceType" TEXT NOT NULL DEFAULT 'public_url',
+    "analyzedWithAI" BOOLEAN NOT NULL DEFAULT false,
+    "analysis" JSONB NOT NULL DEFAULT '{}',
+    "analyzedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "GitHubRepository_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "CoachProfile" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "recurringMistakes" JSONB NOT NULL DEFAULT '[]',
+    "weakTopics" JSONB NOT NULL DEFAULT '[]',
+    "improvingTopics" JSONB NOT NULL DEFAULT '[]',
+    "practiceTopics" JSONB NOT NULL DEFAULT '[]',
+    "dsaDifficulties" JSONB NOT NULL DEFAULT '{}',
+    "communicationWeaknesses" JSONB NOT NULL DEFAULT '[]',
+    "hintDependencyRate" INTEGER NOT NULL DEFAULT 0,
+    "smartNextActivity" JSONB NOT NULL DEFAULT '{}',
+    "coachSummary" TEXT,
+    "roadmapDays" JSONB NOT NULL DEFAULT '[]',
+    "lastSynthesizedAt" TIMESTAMP(3),
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "CoachProfile_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
 
@@ -425,6 +485,15 @@ CREATE UNIQUE INDEX "InterviewReport_sessionId_key" ON "InterviewReport"("sessio
 
 -- CreateIndex
 CREATE UNIQUE INDEX "RecordingMetadata_sessionId_key" ON "RecordingMetadata"("sessionId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "GitHubConnection_userId_key" ON "GitHubConnection"("userId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "GitHubRepository_userId_fullName_key" ON "GitHubRepository"("userId", "fullName");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CoachProfile_userId_key" ON "CoachProfile"("userId");
 
 -- AddForeignKey
 ALTER TABLE "UserProfile" ADD CONSTRAINT "UserProfile_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -452,6 +521,9 @@ ALTER TABLE "InterviewSession" ADD CONSTRAINT "InterviewSession_configId_fkey" F
 
 -- AddForeignKey
 ALTER TABLE "InterviewSession" ADD CONSTRAINT "InterviewSession_resumeId_fkey" FOREIGN KEY ("resumeId") REFERENCES "Resume"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "InterviewSession" ADD CONSTRAINT "InterviewSession_githubRepoId_fkey" FOREIGN KEY ("githubRepoId") REFERENCES "GitHubRepository"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "InterviewSession" ADD CONSTRAINT "InterviewSession_codingProblemId_fkey" FOREIGN KEY ("codingProblemId") REFERENCES "CodingProblem"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -503,4 +575,13 @@ ALTER TABLE "RecordingMetadata" ADD CONSTRAINT "RecordingMetadata_sessionId_fkey
 
 -- AddForeignKey
 ALTER TABLE "RecordingMetadata" ADD CONSTRAINT "RecordingMetadata_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "GitHubConnection" ADD CONSTRAINT "GitHubConnection_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "GitHubRepository" ADD CONSTRAINT "GitHubRepository_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CoachProfile" ADD CONSTRAINT "CoachProfile_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 

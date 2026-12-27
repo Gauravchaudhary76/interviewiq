@@ -13,7 +13,9 @@ import {
   RefreshCw,
   CheckCircle2,
   Building2,
+  GitBranch,
 } from "lucide-react";
+import { GitHubPanel } from "@/components/github/github-panel";
 import {
   AlertBanner,
   Badge,
@@ -93,6 +95,14 @@ interface ResumeRecord {
 
 export default function ResumeAnalysisPage() {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<"resume" | "github">("resume");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "github") {
+      setActiveTab("github");
+    }
+  }, []);
   const [resumes, setResumes] = useState<ResumeRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -305,18 +315,53 @@ export default function ResumeAnalysisPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Resume Intelligence Engine</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+            {activeTab === "resume" ? "Resume Intelligence Engine" : "GitHub Repository Intelligence"}
+          </h1>
           <p className="text-sm text-muted mt-1">
-            Upload your PDF or DOCX resume to extract projects, spot vague claims, and generate targeted interview questions.
+            {activeTab === "resume"
+              ? "Upload your PDF or DOCX resume to extract projects, spot vague claims, and generate targeted interview questions."
+              : "Connect your GitHub account or import public repositories for codebase-aware deep-dive interviews."}
           </p>
         </div>
-        {active && (
-          <Button onClick={handleStartPersonalisedInterview} disabled={startingInterview}>
-            <Play className="h-4 w-4" />
-            {startingInterview ? "Creating Room..." : "Start Personalised Interview"}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 p-1 bg-white/70 dark:bg-[#090e1a]">
+            <button
+              type="button"
+              onClick={() => setActiveTab("resume")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeTab === "resume"
+                  ? "bg-indigo-600 text-white"
+                  : "text-muted hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" /> Resume
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("github")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                activeTab === "github"
+                  ? "bg-indigo-600 text-white"
+                  : "text-muted hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <GitBranch className="h-3.5 w-3.5" /> GitHub Repos
+            </button>
+          </div>
+          {activeTab === "resume" && active && (
+            <Button onClick={handleStartPersonalisedInterview} disabled={startingInterview}>
+              <Play className="h-4 w-4" />
+              {startingInterview ? "Creating Room..." : "Start Personalised Interview"}
+            </Button>
+          )}
+        </div>
       </div>
+
+      {activeTab === "github" ? (
+        <GitHubPanel />
+      ) : (
+        <>
 
       {message && <AlertBanner tone={message.tone} message={message.text} />}
 
@@ -564,6 +609,8 @@ export default function ResumeAnalysisPage() {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

@@ -88,6 +88,15 @@ interface DashboardData {
     priority: string;
     reason: string;
   }>;
+  coachInsight?: {
+    coachSummary: string | null;
+    smartNextActivity?: {
+      recommendedMode?: string;
+      title?: string;
+      reason?: string;
+    };
+    improvingTopics?: string[];
+  } | null;
 }
 
 interface IntegrationStatus {
@@ -407,6 +416,25 @@ export default function DashboardPage() {
             <h2 className="font-semibold text-base">Recommended Practice</h2>
             <Sparkles className="h-4 w-4 text-indigo-400" />
           </div>
+          {data?.coachInsight?.smartNextActivity?.title && (
+            <Link
+              href="/learning"
+              className="block rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3 space-y-1 hover:border-indigo-400 transition"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                  AI Coach Pick
+                </span>
+                <Badge tone="cyan">
+                  {data.coachInsight.smartNextActivity.recommendedMode?.replace(/_/g, " ")}
+                </Badge>
+              </div>
+              <p className="text-sm font-semibold">{data.coachInsight.smartNextActivity.title}</p>
+              <p className="text-xs text-muted line-clamp-2">
+                {data.coachInsight.smartNextActivity.reason}
+              </p>
+            </Link>
+          )}
           {data && data.recommendations.length > 0 ? (
             <div className="space-y-2.5">
               {data.recommendations.slice(0, 4).map((rec) => (

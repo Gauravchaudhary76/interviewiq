@@ -7,6 +7,9 @@ import { analyzeSpeechTelemetry, buildStagePlan } from "@/lib/interviewer/prompt
 import { DSA_TOPICS, SEED_PROBLEMS } from "@/lib/dsa/problems-data";
 import { checkCodeSafety, executeDsaCode } from "@/lib/sandbox/executor";
 import { ensureDbReady } from "@/lib/db";
+import { parseGitHubRepoUrl } from "@/lib/github/client";
+import { extractBasicRepoMetadata } from "@/lib/github/analyzer";
+import { computeLongTermWeaknessMetrics } from "@/lib/coach/engine";
 
 describe("Security & Crypto", () => {
   it("encrypts and decrypts API keys with AES-256-GCM", () => {
@@ -105,5 +108,155 @@ describe("PostgreSQL / PGlite Database Readiness", () => {
     const db = await ensureDbReady();
     const count = await db.codingProblem.count();
     expect(count).toBeGreaterThanOrEqual(SEED_PROBLEMS.length);
+  }, 15000);
+});
+
+describe("GitHub Repository Integration", () => {
+  it("parses valid GitHub URLs/slugs and rejects non-GitHub hosts", () => {
+    expect(parseGitHubRepoUrl("https://github.com/Gauravchaudhary76/interviewiq")).toEqual({
+      owner: "Gauravchaudhary76",
+      repo: "interviewiq",
+      fullName: "Gauravchaudhary76/interviewiq",
+    });
+    expect(parseGitHubRepoUrl("vercel/next.js")).toEqual({
+      owner: "vercel",
+      repo: "next.js",
+      fullName: "vercel/next.js",
+    });
+    expect(parseGitHubRepoUrl("https://evil.example.com/owner/repo")).toBeNull();
+  });
+
+  it("extracts frameworks, dependencies, and databases from package.json snapshot", () => {
+    const meta = extractBasicRepoMetadata({
+      meta: {
+        id: 1,
+        name: "demo-app",
+        fullName: "dev/demo-app",
+        owner: "dev",
+        htmlUrl: "https://github.com/dev/demo-app",
+        description: "Fullstack app",
+        defaultBranch: "main",
+        isPrivate: false,
+        primaryLanguage: "TypeScript",
+        starsCount: 5,
+        updatedAt: new Date().toISOString(),
+      },
+      languages: { TypeScript: 12000 },
+      treePaths: ["package.json", "src/index.ts", "prisma/schema.prisma"],
+      files: [
+        {
+          path: "package.json",
+          content: JSON.stringify({
+            dependencies: { react: "^19.0.0", express: "^4.18.0", pg: "^8.0.0" },
+          }),
+        },
+      ],
+    });
+    expect(meta.programmingLanguages).toContain("TypeScript");
+    expect(meta.frameworksAndTech).toContain("react");
+    expect(meta.databaseTech).toContain("pg");
+  });
+});
+
+describe("AI Personal Coach Long-Term Memory", () => {
+  it("computes recurring mistakes and improving topics across completed sessions", async () => {
+    const db = await ensureDbReady();
+    const user = await db.user.create({
+      data: {
+        email: `coach_test_${Date.now()}@interviewiq.local`,
+        name: "Coach Test User",
+        passwordHash: "hashed",
+      },
+    });
+    const cfg = await db.interviewConfiguration.create({
+      data: {
+        userId: user.id,
+        title: "Coach Test Config",
+        mode: "TECHNICAL",
+        personality: "PROFESSIONAL",
+        difficulty: "MEDIUM",
+      },
+    });
+
+    const s1 = await db.interviewSession.create({
+      data: {
+        userId: user.id,
+        configId: cfg.id,
+        title: "Session 1",
+        mode: "TECHNICAL",
+        personality: "PROFESSIONAL",
+        difficulty: "MEDIUM",
+        status: "COMPLETED",
+        report: {
+          create: {
+            overallScore: 60,
+            readinessScore: 60,
+            technicalScore: 58,
+            problemSolvingScore: 62,
+            communicationScore: 64,
+            answerAccuracyScore: 58,
+            interviewerReview: "Early baseline",
+            weakTopics: ["Arrays", "Time Complexity"],
+          },
+        },
+        evaluations: {
+          create: {
+            questionTopic: "Time Complexity",
+            technicalAccuracy: 45,
+            clarityScore: 60,
+            depthScore: 50,
+            verdict: "INCORRECT",
+            internalNote: "Missed O(n log n) bound",
+            evidenceQuote: "I think sorting is O(n)",
+          },
+        },
+      },
+    });
+
+    const s2 = await db.interviewSession.create({
+      data: {
+        userId: user.id,
+        configId: cfg.id,
+        title: "Session 2",
+        mode: "TECHNICAL",
+        personality: "PROFESSIONAL",
+        difficulty: "MEDIUM",
+        status: "COMPLETED",
+        report: {
+          create: {
+            overallScore: 78,
+            readinessScore: 78,
+            technicalScore: 80,
+            problemSolvingScore: 76,
+            communicationScore: 77,
+            answerAccuracyScore: 80,
+            interviewerReview: "Arrays improved, complexity still weak",
+            weakTopics: ["Time Complexity"],
+          },
+        },
+        evaluations: {
+          create: {
+            questionTopic: "Time Complexity",
+            technicalAccuracy: 55,
+            clarityScore: 75,
+            depthScore: 60,
+            verdict: "PARTIAL",
+            internalNote: "Unsure on space trade-off",
+            evidenceQuote: "Maybe constant space",
+          },
+        },
+      },
+    });
+
+    const metrics = await computeLongTermWeaknessMetrics(user.id);
+    expect(s1.id).toBeTruthy();
+    expect(s2.id).toBeTruthy();
+    expect(metrics.completedInterviewsCount).toBe(2);
+    expect(metrics.scoreDelta).toBe(18);
+    expect(metrics.recurringMistakes[0].topic).toBe("Time Complexity");
+    expect(metrics.recurringMistakes[0].count).toBe(2);
+    expect(metrics.improvingTopics).toContain("Arrays");
+
+    await db.user.delete({ where: { id: user.id } });
   }, 15000);
 });

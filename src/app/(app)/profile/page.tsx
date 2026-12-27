@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Save, User } from "lucide-react";
-import { AlertBanner, Button, Card, Input, Skeleton, Textarea } from "@/components/ui/primitives";
+import Link from "next/link";
+import { Save, User, GitBranch } from "lucide-react";
+import { AlertBanner, Badge, Button, Card, Input, Skeleton, Textarea } from "@/components/ui/primitives";
 
 export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
@@ -19,11 +20,19 @@ export default function ProfilePage() {
   const [degree, setDegree] = useState("");
   const [languages, setLanguages] = useState("");
   const [bio, setBio] = useState("");
+  const [ghConnection, setGhConnection] = useState<{ username: string; scopes: string } | null>(null);
+  const [ghRepoCount, setGhRepoCount] = useState(0);
 
   useEffect(() => {
-    fetch("/api/profile")
-      .then((r) => r.json())
-      .then((d) => {
+    Promise.all([
+      fetch("/api/profile").then((r) => r.json()),
+      fetch("/api/github").then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([d, gh]) => {
+        if (gh) {
+          setGhConnection(gh.connection ?? null);
+          setGhRepoCount(gh.importedRepos?.length ?? 0);
+        }
         const u = d.user;
         if (!u) return;
         setName(u.name ?? "");
@@ -158,6 +167,30 @@ export default function ProfilePage() {
             </Button>
           </div>
         </form>
+      </Card>
+
+      <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 rounded-xl bg-slate-800 flex items-center justify-center text-slate-200">
+            <GitBranch className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <p className="font-semibold text-sm">GitHub Repository Integration</p>
+              <Badge tone={ghConnection ? "emerald" : "default"}>
+                {ghConnection ? `@${ghConnection.username}` : "Not connected"}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted">
+              {ghRepoCount} analyzed repository(s) available for project-based interviews.
+            </p>
+          </div>
+        </div>
+        <Link href="/resume?tab=github">
+          <Button size="sm" variant="outline">
+            Manage Repositories
+          </Button>
+        </Link>
       </Card>
     </div>
   );

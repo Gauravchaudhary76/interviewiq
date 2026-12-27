@@ -52,6 +52,27 @@ function formatResumeContext(analysis: {
   ).slice(0, 5000);
 }
 
+function formatRepoContext(
+  repo: {
+    fullName: string;
+    primaryLanguage: string | null;
+    description: string | null;
+    analysis: unknown;
+  } | null
+): string | null {
+  if (!repo) return null;
+  return JSON.stringify(
+    {
+      repository: repo.fullName,
+      primaryLanguage: repo.primaryLanguage,
+      description: repo.description,
+      analysis: repo.analysis,
+    },
+    null,
+    2
+  ).slice(0, 6000);
+}
+
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -71,6 +92,7 @@ export async function POST(
     include: {
       config: true,
       resume: { include: { analysis: true } },
+      githubRepo: true,
       codingProblem: true,
       transcript: { orderBy: { createdAt: "asc" } },
       questions: { orderBy: { orderIndex: "asc" } },
@@ -238,6 +260,7 @@ Recent Submissions: ${JSON.stringify(
       : [],
     learningMode: session.config.learningMode,
     resumeSummary: formatResumeContext(session.resume?.analysis ?? null),
+    repoSummary: formatRepoContext(session.githubRepo ?? null),
     whiteboardSummary,
     dsaSummary,
   });

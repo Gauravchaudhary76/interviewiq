@@ -29,6 +29,7 @@ const MODES = [
 export default function InterviewsSetupPage() {
   const router = useRouter();
   const [resumes, setResumes] = useState<Array<{ id: string; fileName: string; targetCompany: string | null }>>([]);
+  const [githubRepos, setGithubRepos] = useState<Array<{ id: string; fullName: string; primaryLanguage: string | null }>>([]);
   const [problems, setProblems] = useState<Array<{ id: string; title: string; topic: string; difficulty: string }>>([]);
   const [sessions, setSessions] = useState<Array<{ id: string; title: string; mode: string; status: string; createdAt: string }>>([]);
 
@@ -41,6 +42,7 @@ export default function InterviewsSetupPage() {
   const [jobDescription, setJobDescription] = useState("");
   const [customTopics, setCustomTopics] = useState("");
   const [resumeId, setResumeId] = useState("");
+  const [githubRepoId, setGithubRepoId] = useState("");
   const [codingProblemId, setCodingProblemId] = useState("");
   const [learningMode, setLearningMode] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -49,11 +51,13 @@ export default function InterviewsSetupPage() {
   useEffect(() => {
     Promise.all([
       fetch("/api/resumes").then((r) => (r.ok ? r.json() : { resumes: [] })),
+      fetch("/api/github").then((r) => (r.ok ? r.json() : { importedRepos: [] })),
       fetch("/api/dsa/problems").then((r) => (r.ok ? r.json() : { problems: [] })),
       fetch("/api/interviews").then((r) => (r.ok ? r.json() : { sessions: [] })),
-    ]).then(([rData, pData, sData]) => {
+    ]).then(([rData, gData, pData, sData]) => {
       setResumes(rData.resumes ?? []);
       if (rData.resumes?.[0]) setResumeId(rData.resumes[0].id);
+      setGithubRepos(gData.importedRepos ?? []);
       setProblems(pData.problems ?? []);
       if (pData.problems?.[0]) setCodingProblemId(pData.problems[0].id);
       setSessions((sData.sessions ?? []).filter((s: { status: string }) => s.status !== "COMPLETED").slice(0, 4));
@@ -81,6 +85,7 @@ export default function InterviewsSetupPage() {
             .map((s) => s.trim())
             .filter(Boolean),
           resumeId: resumeId || null,
+          githubRepoId: githubRepoId || null,
           codingProblemId: mode === "DSA" ? codingProblemId || null : null,
           learningMode,
           voiceEnabled: true,
@@ -234,6 +239,24 @@ export default function InterviewsSetupPage() {
                 {resumes.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.fileName} {r.targetCompany ? `(${r.targetCompany})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {githubRepos.length > 0 && (
+            <div>
+              <label className="text-xs font-medium text-muted">Attach GitHub Repository Context</label>
+              <select
+                value={githubRepoId}
+                onChange={(e) => setGithubRepoId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700/80 bg-white dark:bg-[#090e1a] px-3 py-2.5 text-sm"
+              >
+                <option value="">No repository attached</option>
+                {githubRepos.map((repo) => (
+                  <option key={repo.id} value={repo.id}>
+                    {repo.fullName} {repo.primaryLanguage ? `(${repo.primaryLanguage})` : ""}
                   </option>
                 ))}
               </select>

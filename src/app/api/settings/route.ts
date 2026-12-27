@@ -80,6 +80,7 @@ export async function DELETE(req: NextRequest) {
   if (scope === "history") {
     await db.interviewSession.deleteMany({ where: { userId: auth.user.userId } });
     await db.performanceHistory.deleteMany({ where: { userId: auth.user.userId } });
+    await db.coachProfile.deleteMany({ where: { userId: auth.user.userId } });
     return NextResponse.json({ deleted: "history" });
   }
 

@@ -9,7 +9,7 @@ export async function GET() {
   const db = await ensureDbReady();
   const userId = auth.user.userId;
 
-  const [sessions, history, submissions, recommendations, user] = await Promise.all([
+  const [sessions, history, submissions, recommendations, user, coachProfile] = await Promise.all([
     db.interviewSession.findMany({
       where: { userId },
       include: {
@@ -44,6 +44,9 @@ export async function GET() {
     db.user.findUnique({
       where: { id: userId },
       select: { name: true, profile: true, preferences: true },
+    }),
+    db.coachProfile.findUnique({
+      where: { userId },
     }),
   ]);
 
@@ -136,6 +139,13 @@ export async function GET() {
     })),
     weakestAreas,
     recommendations,
+    coachInsight: coachProfile
+      ? {
+          coachSummary: coachProfile.coachSummary,
+          smartNextActivity: coachProfile.smartNextActivity,
+          improvingTopics: coachProfile.improvingTopics,
+        }
+      : null,
   });
 }
 
