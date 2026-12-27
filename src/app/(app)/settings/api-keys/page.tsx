@@ -34,7 +34,7 @@ export default function ApiConfigurationPage() {
 
   const [provider, setProvider] = useState("gemini");
   const [apiKey, setApiKey] = useState("");
-  const [modelName, setModelName] = useState("gemini-2.5-flash");
+  const [modelName, setModelName] = useState("gemini-3.5-flash-lite");
   const [baseUrl, setBaseUrl] = useState("");
 
   async function loadAll() {
@@ -60,7 +60,7 @@ export default function ApiConfigurationPage() {
 
   function onProviderChange(p: string) {
     setProvider(p);
-    if (p === "gemini") setModelName("gemini-2.5-flash");
+    if (p === "gemini") setModelName("gemini-3.5-flash-lite");
     else if (p === "openai") setModelName("gpt-4.1-mini");
     else if (p === "anthropic") setModelName("claude-sonnet-4-20250514");
     else if (p === "openai-compatible") setModelName("llama-3.3-70b-versatile");
@@ -197,7 +197,7 @@ export default function ApiConfigurationPage() {
           <div>
             <label className="text-xs font-medium text-muted">Model ID (optional)</label>
             <Input
-              placeholder="e.g. gemini-2.5-flash"
+              placeholder="e.g. gemini-3.5-flash-lite"
               value={modelName}
               onChange={(e) => setModelName(e.target.value)}
             />

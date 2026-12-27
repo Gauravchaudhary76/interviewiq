@@ -35,7 +35,7 @@ function buildLanguageModel(
 ): { model: LanguageModel; modelName: string } {
   switch (provider) {
     case "gemini": {
-      const name = modelName?.trim() || "gemini-2.5-flash";
+      const name = modelName?.trim() || "gemini-3.5-flash-lite";
       const google = createGoogleGenerativeAI({ apiKey });
       return { model: google(name), modelName: name };
     }
