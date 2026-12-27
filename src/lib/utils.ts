@@ -32,3 +32,10 @@ export function slugify(text: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
 }
+
+export function getStorageRoot(): string {
+  if (process.env.STORAGE_ROOT?.trim()) {
+    return process.env.STORAGE_ROOT.trim();
+  }
+  return process.env.VERCEL ? "/tmp/interviewiq-storage" : "./storage";
+}

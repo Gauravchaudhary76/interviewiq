@@ -14,12 +14,19 @@ const globalForDb = globalThis as unknown as {
   dbInitPromise?: Promise<void>;
 };
 
-export function getDatabaseMode(): "postgresql" | "pglite" {
-  const url = process.env.DATABASE_URL ?? "";
-  if (url.startsWith("postgresql://") || url.startsWith("postgres://")) {
-    return "postgresql";
+function getPostgresConnectionString(): string | undefined {
+  const url =
+    process.env.DATABASE_URL_POOLED ||
+    process.env.POSTGRES_PRISMA_URL ||
+    process.env.DATABASE_URL;
+  if (url && (url.startsWith("postgresql://") || url.startsWith("postgres://"))) {
+    return url;
   }
-  return "pglite";
+  return undefined;
+}
+
+export function getDatabaseMode(): "postgresql" | "pglite" {
+  return getPostgresConnectionString() ? "postgresql" : "pglite";
 }
 
 function getOrCreatePrisma(): PrismaClient {
@@ -27,13 +34,15 @@ function getOrCreatePrisma(): PrismaClient {
     return globalForDb.prisma;
   }
 
-  const mode = getDatabaseMode();
+  const pgUrl = getPostgresConnectionString();
 
-  if (mode === "postgresql") {
+  if (pgUrl) {
+    const isLocal = pgUrl.includes("localhost") || pgUrl.includes("127.0.0.1");
     const pool =
       globalForDb.pgPool ??
       new Pool({
-        connectionString: process.env.DATABASE_URL,
+        connectionString: pgUrl,
+        ssl: isLocal ? undefined : { rejectUnauthorized: false },
       });
     globalForDb.pgPool = pool;
     const adapter = new PrismaPg(pool);
@@ -42,8 +51,11 @@ function getOrCreatePrisma(): PrismaClient {
     return client;
   }
 
-  const url = process.env.DATABASE_URL ?? "pglite://./prisma/pgdata";
-  const dataPath = url.replace(/^pglite:\/\//, "") || "./prisma/pgdata";
+  const defaultDataDir = process.env.VERCEL
+    ? "/tmp/interviewiq-pgdata"
+    : "./prisma/pgdata";
+  const url = process.env.DATABASE_URL ?? `pglite://${defaultDataDir}`;
+  const dataPath = url.replace(/^pglite:\/\//, "") || defaultDataDir;
   const resolvedDir = path.isAbsolute(dataPath)
     ? dataPath
     : path.resolve(/*turbopackIgnore: true*/ process.cwd(), dataPath);
@@ -62,17 +74,26 @@ export async function ensureDbReady(): Promise<PrismaClient> {
   const client = getOrCreatePrisma();
   if (!globalForDb.dbInitPromise) {
     globalForDb.dbInitPromise = (async () => {
-      if (getDatabaseMode() === "pglite" && globalForDb.pglite) {
+      const sqlPath = path.resolve(
+        /*turbopackIgnore: true*/ process.cwd(),
+        "prisma",
+        "init.sql"
+      );
+
+      if (getDatabaseMode() === "postgresql" && globalForDb.pgPool) {
+        const check = await globalForDb.pgPool.query<{ exists: string | null }>(
+          `SELECT to_regclass('public."User"') AS exists;`
+        );
+        if (!check.rows[0]?.exists && fs.existsSync(sqlPath)) {
+          const ddl = fs.readFileSync(sqlPath, "utf8");
+          await globalForDb.pgPool.query(ddl);
+        }
+      } else if (getDatabaseMode() === "pglite" && globalForDb.pglite) {
         await globalForDb.pglite.waitReady;
         const check = await globalForDb.pglite.query<{ exists: string | null }>(
           `SELECT to_regclass('public."User"') AS exists;`
         );
         if (!check.rows[0]?.exists) {
-          const sqlPath = path.resolve(
-            /*turbopackIgnore: true*/ process.cwd(),
-            "prisma",
-            "init.sql"
-          );
           if (!fs.existsSync(sqlPath)) {
             throw new Error("Missing prisma/init.sql for embedded PostgreSQL initialization.");
           }

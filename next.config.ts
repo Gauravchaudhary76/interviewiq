@@ -10,6 +10,12 @@ const nextConfig: NextConfig = {
     "mammoth",
     "bcryptjs",
   ],
+  outputFileTracingIncludes: {
+    "/**": [
+      "./prisma/init.sql",
+      "./node_modules/@electric-sql/pglite/dist/**",
+    ],
+  },
   turbopack: {
     rules: {
       "*.css": {

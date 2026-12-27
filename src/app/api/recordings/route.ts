@@ -4,6 +4,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ensureDbReady } from "@/lib/db";
 import { requireApiUser } from "@/lib/require-user";
+import { getStorageRoot } from "@/lib/utils";
 
 const MAX_RECORDING_BYTES = 150 * 1024 * 1024; // 150 MB
 
@@ -50,13 +51,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const storageRoot = process.env.STORAGE_ROOT || "./storage";
-    const userDir = path.resolve(process.cwd(), storageRoot, "recordings", auth.user.userId);
+    const storageRoot = getStorageRoot();
+    const userDir = path.isAbsolute(storageRoot)
+      ? path.join(storageRoot, "recordings", auth.user.userId)
+      : path.resolve(/*turbopackIgnore: true*/ process.cwd(), storageRoot, "recordings", auth.user.userId);
     fs.mkdirSync(userDir, { recursive: true });
     const fileName = `${crypto.randomUUID()}.webm`;
     const fullPath = path.join(userDir, fileName);
     fs.writeFileSync(fullPath, buffer);
-    const relPath = path.relative(process.cwd(), fullPath);
+    const relPath = path.isAbsolute(storageRoot) ? fullPath : path.relative(process.cwd(), fullPath);
 
     const existing = await db.recordingMetadata.findUnique({ where: { sessionId } });
     if (existing) {

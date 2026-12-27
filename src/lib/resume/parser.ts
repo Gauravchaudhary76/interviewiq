@@ -3,6 +3,7 @@ import path from "path";
 import crypto from "crypto";
 import { extractText } from "unpdf";
 import mammoth from "mammoth";
+import { getStorageRoot } from "@/lib/utils";
 
 const MAX_RESUME_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -69,11 +70,13 @@ export function saveResumeFile(
   fileType: ResumeFileType,
   buffer: Buffer
 ): string {
-  const storageRoot = process.env.STORAGE_ROOT || "./storage";
-  const safeUserDir = path.resolve(process.cwd(), storageRoot, "resumes", userId);
+  const storageRoot = getStorageRoot();
+  const safeUserDir = path.isAbsolute(storageRoot)
+    ? path.join(storageRoot, "resumes", userId)
+    : path.resolve(/*turbopackIgnore: true*/ process.cwd(), storageRoot, "resumes", userId);
   fs.mkdirSync(safeUserDir, { recursive: true });
   const uniqueName = `${crypto.randomUUID()}.${fileType}`;
   const fullPath = path.join(safeUserDir, uniqueName);
   fs.writeFileSync(fullPath, buffer);
-  return path.relative(process.cwd(), fullPath);
+  return path.isAbsolute(storageRoot) ? fullPath : path.relative(process.cwd(), fullPath);
 }
