@@ -302,3 +302,34 @@ describe("Database Pooler Normalization", () => {
     expect(normalizePostgresPoolUrl(localUrl)).toBe(localUrl);
   });
 });
+
+describe("DSA Sandbox Piston Fallback", () => {
+  it("falls back seamlessly to isolated worker/Codapi when Piston returns 401", async () => {
+    const prevProvider = process.env.CODE_EXECUTION_PROVIDER;
+    const prevPiston = process.env.PISTON_API_URL;
+    const origFetch = globalThis.fetch;
+
+    process.env.CODE_EXECUTION_PROVIDER = "piston";
+    process.env.PISTON_API_URL = "https://emkc.org/api/v2/piston";
+    globalThis.fetch = (async () =>
+      new Response("Unauthorized", { status: 401 })) as unknown as typeof fetch;
+
+    try {
+      const twoSum = SEED_PROBLEMS.find((p) => p.slug === "two-sum")!;
+      const jsRes = await executeDsaCode({
+        language: "javascript",
+        userCode: `function twoSum(nums, target) {\n  const m = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    if (m.has(target - nums[i])) return [m.get(target - nums[i]), i];\n    m.set(nums[i], i);\n  }\n  return [];\n}\n`,
+        problem: twoSum,
+        includeHidden: false,
+      });
+      expect(jsRes.status).toBe("PASSED");
+      expect(jsRes.providerUsed).toBe("isolated-worker");
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevProvider === undefined) delete process.env.CODE_EXECUTION_PROVIDER;
+      else process.env.CODE_EXECUTION_PROVIDER = prevProvider;
+      if (prevPiston === undefined) delete process.env.PISTON_API_URL;
+      else process.env.PISTON_API_URL = prevPiston;
+    }
+  });
+});

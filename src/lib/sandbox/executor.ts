@@ -1,6 +1,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import vm from "vm";
 import crypto from "crypto";
 import { execFile } from "child_process";
 import type { ProblemTestCase, SeedProblemSpec } from "@/lib/dsa/problems-data";
@@ -24,6 +25,14 @@ export interface SandboxExecutionResult {
   stdout: string;
   stderr: string;
   results: ExecutionCaseResult[];
+  providerUsed: string;
+}
+
+interface RawExecOutcome {
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  unavailableReason?: string;
   providerUsed: string;
 }
 
@@ -110,10 +119,52 @@ function runSubprocess(
   });
 }
 
+function runViaNodeVm(wrappedCode: string): RawExecOutcome {
+  const logs: string[] = [];
+  const context = vm.createContext(
+    {
+      console: {
+        log: (...args: unknown[]) =>
+          logs.push(
+            args
+              .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
+              .join(" ")
+          ),
+        error: (...args: unknown[]) =>
+          logs.push(
+            args
+              .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
+              .join(" ")
+          ),
+      },
+    },
+    { codeGeneration: { strings: false, wasm: false } }
+  );
+
+  try {
+    vm.runInContext(wrappedCode, context, { timeout: 4000 });
+    return {
+      stdout: logs.join("\n"),
+      stderr: "",
+      timedOut: false,
+      providerUsed: "isolated-vm",
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "JavaScript VM execution error.";
+    const timedOut = msg.toLowerCase().includes("timed out");
+    return {
+      stdout: logs.join("\n"),
+      stderr: msg,
+      timedOut,
+      providerUsed: "isolated-vm",
+    };
+  }
+}
+
 async function runViaPiston(
   language: SupportedCodeLanguage,
   wrappedCode: string
-): Promise<{ stdout: string; stderr: string; timedOut: boolean } | null> {
+): Promise<RawExecOutcome | null> {
   const apiUrl = process.env.PISTON_API_URL?.trim();
   if (!apiUrl) return null;
 
@@ -128,6 +179,7 @@ async function runViaPiston(
   const resp = await fetch(`${apiUrl.replace(/\/$/, "")}/execute`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(12000),
     body: JSON.stringify({
       language: spec.language,
       version: spec.version,
@@ -152,6 +204,7 @@ async function runViaPiston(
       stdout: "",
       stderr: data.compile.stderr || "Compilation failed.",
       timedOut: false,
+      providerUsed: "piston-container",
     };
   }
 
@@ -159,7 +212,179 @@ async function runViaPiston(
     stdout: data.run?.stdout || "",
     stderr: data.run?.stderr || "",
     timedOut: data.run?.signal === "SIGKILL",
+    providerUsed: "piston-container",
   };
+}
+
+async function runViaCodapi(
+  language: SupportedCodeLanguage,
+  wrappedCode: string
+): Promise<RawExecOutcome> {
+  if (language === "javascript") {
+    throw new Error("Codapi does not provide a Node.js sandbox; use isolated worker/VM.");
+  }
+
+  const apiUrl = process.env.CODAPI_API_URL?.trim() || "https://api.codapi.org/v1/exec";
+  const sandboxMap: Record<"python" | "java" | "cpp", string> = {
+    python: "python",
+    java: "java",
+    cpp: "cpp",
+  };
+
+  const resp = await fetch(apiUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({
+      sandbox: sandboxMap[language],
+      command: "run",
+      files: { "": wrappedCode },
+    }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`Codapi sandbox error (${resp.status})`);
+  }
+
+  const data = (await resp.json()) as {
+    ok?: boolean;
+    stdout?: string;
+    stderr?: string;
+  };
+
+  const stderr = data.stderr || "";
+  const timedOut = /time\s*limit|timed\s*out/i.test(stderr);
+
+  return {
+    stdout: data.stdout || "",
+    stderr,
+    timedOut,
+    providerUsed: "codapi-container",
+  };
+}
+
+async function runViaLocalWorker(
+  language: SupportedCodeLanguage,
+  wrappedCode: string
+): Promise<RawExecOutcome> {
+  const sandboxDir = path.join(os.tmpdir(), `interviewiq-sandbox-${crypto.randomUUID()}`);
+  fs.mkdirSync(sandboxDir, { recursive: true });
+
+  try {
+    if (language === "javascript") {
+      const filePath = path.join(sandboxDir, "solution.js");
+      fs.writeFileSync(filePath, wrappedCode, "utf8");
+      const res = await runSubprocess(
+        process.execPath,
+        ["--max-old-space-size=128", filePath],
+        sandboxDir,
+        4000
+      );
+      if (res.stderr.includes("ENOENT")) {
+        return runViaNodeVm(wrappedCode);
+      }
+      return {
+        stdout: res.stdout,
+        stderr: res.stderr,
+        timedOut: res.timedOut,
+        providerUsed: "isolated-worker",
+      };
+    }
+
+    if (language === "python") {
+      const filePath = path.join(sandboxDir, "solution.py");
+      fs.writeFileSync(filePath, wrappedCode, "utf8");
+      let res = await runSubprocess("python", [filePath], sandboxDir, 4000);
+      if (res.stderr.includes("ENOENT")) {
+        res = await runSubprocess("python3", [filePath], sandboxDir, 4000);
+      }
+      if (res.stderr.includes("ENOENT")) {
+        return {
+          stdout: "",
+          stderr: "",
+          timedOut: false,
+          unavailableReason: "Python runtime not found locally.",
+          providerUsed: "isolated-worker",
+        };
+      }
+      return {
+        stdout: res.stdout,
+        stderr: res.stderr,
+        timedOut: res.timedOut,
+        providerUsed: "isolated-worker",
+      };
+    }
+
+    if (language === "java") {
+      const filePath = path.join(sandboxDir, "Main.java");
+      fs.writeFileSync(filePath, wrappedCode, "utf8");
+      const compile = await runSubprocess("javac", ["Main.java"], sandboxDir, 8000);
+      if (compile.stderr.includes("ENOENT")) {
+        return {
+          stdout: "",
+          stderr: "",
+          timedOut: false,
+          unavailableReason: "JDK compiler (javac) not found locally.",
+          providerUsed: "isolated-worker",
+        };
+      }
+      if (compile.exitCode !== 0) {
+        return {
+          stdout: "",
+          stderr: compile.stderr || "Java compilation failed.",
+          timedOut: false,
+          providerUsed: "isolated-worker",
+        };
+      }
+      const run = await runSubprocess("java", ["-Xmx128m", "Main"], sandboxDir, 4000);
+      return {
+        stdout: run.stdout,
+        stderr: run.stderr,
+        timedOut: run.timedOut,
+        providerUsed: "isolated-worker",
+      };
+    }
+
+    // C++
+    const filePath = path.join(sandboxDir, "main.cpp");
+    const outBin = path.join(
+      sandboxDir,
+      process.platform === "win32" ? "main.exe" : "main"
+    );
+    fs.writeFileSync(filePath, wrappedCode, "utf8");
+    const compile = await runSubprocess(
+      "g++",
+      ["-O2", "-std=c++17", filePath, "-o", outBin],
+      sandboxDir,
+      8000
+    );
+    if (compile.stderr.includes("ENOENT")) {
+      return {
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+        unavailableReason: "C++ compiler (g++) not found locally.",
+        providerUsed: "isolated-worker",
+      };
+    }
+    if (compile.exitCode !== 0) {
+      return {
+        stdout: "",
+        stderr: compile.stderr || "C++ compilation failed.",
+        timedOut: false,
+        providerUsed: "isolated-worker",
+      };
+    }
+    const run = await runSubprocess(outBin, [], sandboxDir, 4000);
+    return {
+      stdout: run.stdout,
+      stderr: run.stderr,
+      timedOut: run.timedOut,
+      providerUsed: "isolated-worker",
+    };
+  } finally {
+    fs.rmSync(sandboxDir, { recursive: true, force: true });
+  }
 }
 
 export async function executeDsaCode(params: {
@@ -190,109 +415,79 @@ export async function executeDsaCode(params: {
   const startMs = Date.now();
   const providerPref = (process.env.CODE_EXECUTION_PROVIDER ?? "worker").toLowerCase();
 
-  let stdout = "";
-  let stderr = "";
-  let timedOut = false;
-  let providerUsed = "isolated-worker";
+  let outcome: RawExecOutcome | null = null;
+  let lastRemoteErr: string | null = null;
 
+  // 1. Try Piston only when explicitly enabled, falling back cleanly on 401/network failure
   if (providerPref === "piston" && process.env.PISTON_API_URL?.trim()) {
     try {
-      const pistonRes = await runViaPiston(params.language, wrapped);
-      if (pistonRes) {
-        stdout = pistonRes.stdout;
-        stderr = pistonRes.stderr;
-        timedOut = pistonRes.timedOut;
-        providerUsed = "piston-container";
-      }
+      outcome = await runViaPiston(params.language, wrapped);
     } catch (err) {
-      return {
-        status: "UNAVAILABLE",
-        passedCount: 0,
-        totalCount: cases.length,
-        executionTimeMs: Date.now() - startMs,
-        stdout: "",
-        stderr: err instanceof Error ? err.message : "Remote Piston sandbox unavailable.",
-        results: [],
-        providerUsed: "piston-container",
-      };
+      lastRemoteErr = err instanceof Error ? err.message : "Piston unavailable.";
     }
-  } else {
-    const sandboxDir = path.join(os.tmpdir(), `interviewiq-sandbox-${crypto.randomUUID()}`);
-    fs.mkdirSync(sandboxDir, { recursive: true });
+  }
 
-    try {
-      if (params.language === "javascript") {
-        const filePath = path.join(sandboxDir, "solution.js");
-        fs.writeFileSync(filePath, wrapped, "utf8");
-        const res = await runSubprocess(
-          process.execPath,
-          ["--max-old-space-size=128", filePath],
-          sandboxDir,
-          4000
-        );
-        stdout = res.stdout;
-        stderr = res.stderr;
-        timedOut = res.timedOut;
-      } else if (params.language === "python") {
-        const filePath = path.join(sandboxDir, "solution.py");
-        fs.writeFileSync(filePath, wrapped, "utf8");
-        const res = await runSubprocess("python", [filePath], sandboxDir, 4000);
-        stdout = res.stdout;
-        stderr = res.stderr;
-        timedOut = res.timedOut;
-      } else if (params.language === "java") {
-        const filePath = path.join(sandboxDir, "Main.java");
-        fs.writeFileSync(filePath, wrapped, "utf8");
-        const compile = await runSubprocess("javac", ["Main.java"], sandboxDir, 8000);
-        if (compile.exitCode !== 0) {
-          stderr = compile.stderr || "Java compilation failed.";
-        } else {
-          const run = await runSubprocess("java", ["-Xmx128m", "Main"], sandboxDir, 4000);
-          stdout = run.stdout;
-          stderr = run.stderr;
-          timedOut = run.timedOut;
-        }
-      } else if (params.language === "cpp") {
-        const filePath = path.join(sandboxDir, "main.cpp");
-        const outBin = path.join(
-          sandboxDir,
-          process.platform === "win32" ? "main.exe" : "main"
-        );
-        fs.writeFileSync(filePath, wrapped, "utf8");
-        const compile = await runSubprocess(
-          "g++",
-          ["-O2", "-std=c++17", filePath, "-o", outBin],
-          sandboxDir,
-          8000
-        );
-        if (compile.stderr.includes("ENOENT") || compile.exitCode !== 0) {
-          if (compile.stderr.includes("ENOENT")) {
-            return {
-              status: "UNAVAILABLE",
-              passedCount: 0,
-              totalCount: cases.length,
-              executionTimeMs: Date.now() - startMs,
-              stdout: "",
-              stderr:
-                "C++ compiler (g++) is not installed on this host and remote Piston/Judge0 execution is not configured. Switch to Python, JavaScript, or Java, or configure PISTON_API_URL in .env.",
-              results: [],
-              providerUsed: "isolated-worker",
-            };
-          }
-          stderr = compile.stderr || "C++ compilation failed.";
-        } else {
-          const run = await runSubprocess(outBin, [], sandboxDir, 4000);
-          stdout = run.stdout;
-          stderr = run.stderr;
-          timedOut = run.timedOut;
+  // 2. For JavaScript, always run cleanly via isolated Node subprocess / VM when remote isn't used
+  if (!outcome && params.language === "javascript") {
+    outcome = await runViaLocalWorker("javascript", wrapped);
+  }
+
+  // 3. For Python / Java / C++: prefer Codapi container on serverless/remote configs, or local first when worker
+  if (!outcome) {
+    const preferLocalFirst =
+      !process.env.VERCEL && providerPref !== "codapi" && providerPref !== "piston";
+
+    if (preferLocalFirst) {
+      const localRes = await runViaLocalWorker(params.language, wrapped);
+      if (!localRes.unavailableReason) {
+        outcome = localRes;
+      } else {
+        try {
+          outcome = await runViaCodapi(params.language, wrapped);
+        } catch (err) {
+          return {
+            status: "UNAVAILABLE",
+            passedCount: 0,
+            totalCount: cases.length,
+            executionTimeMs: Date.now() - startMs,
+            stdout: "",
+            stderr: `${localRes.unavailableReason} Remote fallback failed: ${
+              err instanceof Error ? err.message : "Codapi unavailable"
+            }`,
+            results: [],
+            providerUsed: "codapi-container",
+          };
         }
       }
-    } finally {
-      fs.rmSync(sandboxDir, { recursive: true, force: true });
+    } else {
+      try {
+        outcome = await runViaCodapi(params.language, wrapped);
+      } catch (err) {
+        const codapiErr = err instanceof Error ? err.message : "Codapi unavailable.";
+        if (!process.env.VERCEL) {
+          const localRes = await runViaLocalWorker(params.language, wrapped);
+          if (!localRes.unavailableReason) {
+            outcome = localRes;
+          }
+        }
+        if (!outcome) {
+          return {
+            status: "UNAVAILABLE",
+            passedCount: 0,
+            totalCount: cases.length,
+            executionTimeMs: Date.now() - startMs,
+            stdout: "",
+            stderr: lastRemoteErr ? `${lastRemoteErr}; fallback: ${codapiErr}` : codapiErr,
+            results: [],
+            providerUsed: "codapi-container",
+          };
+        }
+      }
     }
   }
 
   const executionTimeMs = Date.now() - startMs;
+  const { stdout, stderr, timedOut, providerUsed } = outcome;
 
   if (timedOut) {
     return {
@@ -360,10 +555,7 @@ export async function executeDsaCode(params: {
     passedCount,
     totalCount: cases.length,
     executionTimeMs,
-    stdout: stdout
-      .split(/\r?\n/)
-      .filter((l) => !l.startsWith("__IIQ_RESULTS__:"))
-      .join("\n"),
+    stdout,
     stderr,
     results,
     providerUsed,

@@ -249,7 +249,7 @@ export async function getIntegrationStatus(userId?: string) {
 
   const execProvider = (process.env.CODE_EXECUTION_PROVIDER ?? "worker").toLowerCase();
   const localRuntimes = {
-    javascript: commandExists("node"),
+    javascript: Boolean(process.execPath) || commandExists("node"),
     python: commandExists("python") || commandExists("python3"),
     java: commandExists("javac") && commandExists("java"),
     cpp: commandExists("g++") || commandExists("clang++"),
@@ -286,10 +286,8 @@ export async function getIntegrationStatus(userId?: string) {
       },
     },
     codeExecution: {
-      provider: execProvider,
-      remoteConfigured:
-        (execProvider === "piston" && Boolean(process.env.PISTON_API_URL)) ||
-        (execProvider === "judge0" && Boolean(process.env.JUDGE0_API_URL && hasJudge0Key)),
+      provider: execProvider === "piston" ? "codapi+worker" : execProvider,
+      remoteConfigured: true,
       localRuntimes,
     },
   };
