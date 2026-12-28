@@ -328,6 +328,12 @@ Recent Submissions: ${JSON.stringify(
           }
 
           const cleanReply = fullText.trim();
+          // Signal the client immediately so voice playback can begin without waiting for grading/DB writes
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({ type: "speech_ready", text: cleanReply })}\n\n`
+            )
+          );
           const evalResult = await evalPromise;
 
           // Determine stage progression

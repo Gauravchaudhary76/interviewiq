@@ -126,6 +126,9 @@ export default function LiveInterviewRoomPage() {
     voiceDiag,
     speakAiText,
     interruptAiSpeech,
+    beginStreamingSpeech,
+    pushStreamingDelta,
+    finishStreamingSpeech,
   } = useVoiceInterview({
     micEnabled,
     micMuted,
@@ -239,6 +242,7 @@ export default function LiveInterviewRoomPage() {
 
       setIsAiThinking(true);
       setStreamingAiText("");
+      beginStreamingSpeech();
 
       try {
         const res = await fetch(`/api/interviews/${sessionId}/turn`, {
@@ -284,6 +288,9 @@ export default function LiveInterviewRoomPage() {
             if (payload.type === "delta") {
               finalReply += payload.text;
               setStreamingAiText(finalReply);
+              pushStreamingDelta(payload.text, session.personality);
+            } else if (payload.type === "speech_ready") {
+              finishStreamingSpeech(payload.text || finalReply, session.personality);
             } else if (payload.type === "done") {
               const replyText = payload.fullText || finalReply;
               setStreamingAiText("");
@@ -305,7 +312,7 @@ export default function LiveInterviewRoomPage() {
                 );
               }
               answerStartRef.current = Date.now();
-              speakAiText(replyText, session.personality);
+              finishStreamingSpeech(replyText, session.personality);
             } else if (payload.type === "error") {
               setError(payload.error || "Streaming error.");
             }
@@ -315,7 +322,17 @@ export default function LiveInterviewRoomPage() {
         setIsAiThinking(false);
       }
     },
-    [session, sessionId, isAiThinking, currentStage, currentTopic, interruptAiSpeech, speakAiText]
+    [
+      session,
+      sessionId,
+      isAiThinking,
+      currentStage,
+      currentTopic,
+      interruptAiSpeech,
+      beginStreamingSpeech,
+      pushStreamingDelta,
+      finishStreamingSpeech,
+    ]
   );
 
   async function handleConsentConfirm(opts: {

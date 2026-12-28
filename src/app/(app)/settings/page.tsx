@@ -6,6 +6,7 @@ import { Settings, Trash2, KeyRound, Save, Volume2 } from "lucide-react";
 import { AlertBanner, Button, Card, Input, Skeleton } from "@/components/ui/primitives";
 import { useTheme } from "@/components/theme-provider";
 import { VoiceModelSelect } from "@/components/voice/voice-select";
+import { pickBestBrowserVoice } from "@/lib/voice/voices";
 
 export default function SettingsPage() {
   const { setTheme } = useTheme();
@@ -112,12 +113,17 @@ export default function SettingsPage() {
 
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         const utter = new SpeechSynthesisUtterance(sampleText);
+        const voices = window.speechSynthesis.getVoices();
         if (preferredVoice.startsWith("browser:") && preferredVoice !== "browser:default") {
           const targetUri = preferredVoice.slice("browser:".length);
-          const match = window.speechSynthesis
-            .getVoices()
-            .find((v) => v.voiceURI === targetUri || v.name === targetUri);
+          const match = voices.find((v) => v.voiceURI === targetUri || v.name === targetUri);
           if (match) utter.voice = match;
+        } else {
+          const best = pickBestBrowserVoice(
+            defaultPersonality as "FRIENDLY" | "PROFESSIONAL" | "STRICT",
+            voices
+          );
+          if (best) utter.voice = best;
         }
         utter.onend = () => setPreviewingVoice(false);
         utter.onerror = () => setPreviewingVoice(false);

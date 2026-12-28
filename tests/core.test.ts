@@ -14,6 +14,7 @@ import {
   VOICE_CATALOG,
   defaultGeminiVoiceForPersonality,
   pcmToWavBuffer,
+  pickBestBrowserVoice,
 } from "@/lib/voice/voices";
 import { INTERVIEWER_IDENTITIES } from "@/lib/voice/use-voice-interview";
 
@@ -278,6 +279,11 @@ describe("Voice Model Catalog & WAV Packaging", () => {
     expect(defaultGeminiVoiceForPersonality("STRICT")).toBe("Charon");
     expect(INTERVIEWER_IDENTITIES.PROFESSIONAL.name).toBe("Elena Vance");
     expect(INTERVIEWER_IDENTITIES.STRICT.name).toBe("Vikram Khanna");
+    const bestFriendly = pickBestBrowserVoice("FRIENDLY", [
+      { name: "Microsoft David - English (United States)", lang: "en-US" },
+      { name: "Microsoft Aria Online (Natural) - English (United States)", lang: "en-US" },
+    ]);
+    expect(bestFriendly?.name).toContain("Aria Online");
   });
 
   it("wraps raw 24kHz PCM audio with a valid RIFF/WAVE header", () => {

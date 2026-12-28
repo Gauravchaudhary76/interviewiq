@@ -144,6 +144,9 @@ export default function DsaWorkspacePage() {
     voiceDiag,
     speakAiText,
     interruptAiSpeech,
+    beginStreamingSpeech,
+    pushStreamingDelta,
+    finishStreamingSpeech,
   } = useVoiceInterview({
     micEnabled,
     micMuted,
@@ -264,6 +267,7 @@ export default function DsaWorkspacePage() {
       setAiError(null);
       setAiThinking(true);
       setStreamingQuestion("");
+      beginStreamingSpeech();
 
       const cleanMsg = msg.trim();
       const inputMode = usedVoiceRef.current || micEnabled ? "voice" : "text";
@@ -329,6 +333,9 @@ export default function DsaWorkspacePage() {
             if (payload.type === "delta") {
               reply += payload.text;
               setStreamingQuestion(reply);
+              pushStreamingDelta(payload.text, personality);
+            } else if (payload.type === "speech_ready") {
+              finishStreamingSpeech(payload.text || reply, personality);
             } else if (payload.type === "done") {
               const fullText = payload.fullText || reply;
               setStreamingQuestion("");
@@ -337,7 +344,7 @@ export default function DsaWorkspacePage() {
                 { speaker: "AI", content: fullText, timestampSec: elapsedRef.current },
               ]);
               answerStartRef.current = Date.now();
-              speakAiText(fullText, personality);
+              finishStreamingSpeech(fullText, personality);
             } else if (payload.type === "error") {
               setAiError(payload.error || "Interviewer streaming failed.");
             }
@@ -347,7 +354,16 @@ export default function DsaWorkspacePage() {
         setAiThinking(false);
       }
     },
-    [aiThinking, ensureCodingSession, interruptAiSpeech, micEnabled, personality, speakAiText]
+    [
+      aiThinking,
+      ensureCodingSession,
+      interruptAiSpeech,
+      micEnabled,
+      personality,
+      beginStreamingSpeech,
+      pushStreamingDelta,
+      finishStreamingSpeech,
+    ]
   );
 
   async function handleStartLiveVoiceRound() {

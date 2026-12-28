@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pickBestBrowserVoice } from "./voices";
 
 export type InterviewPersonalityType = "FRIENDLY" | "PROFESSIONAL" | "STRICT";
 
@@ -24,10 +25,10 @@ interface UseVoiceInterviewOptions {
 }
 
 /**
- * Manages bidirectional live interview audio:
- * - Server TTS playback via /api/voice/tts (Gemini 2.5 Neural TTS, OpenAI, ElevenLabs)
- *   with automatic browser SpeechSynthesis fallback & barge-in interruption.
- * - Live microphone capture via Web Audio RMS VAD meter + Web Speech API STT.
+ * Manages ultra-low-latency bidirectional interview audio:
+ * - Instant sentence-by-sentence SpeechSynthesis streaming during LLM deltas when in Auto/Browser mode
+ * - Low-latency OpenAI/ElevenLabs or high-fidelity Gemini 2.5 Studio TTS via /api/voice/tts
+ * - Live microphone capture via Web Audio RMS VAD meter + Web Speech API STT with barge-in
  */
 export function useVoiceInterview({
   micEnabled,
@@ -53,7 +54,87 @@ export function useVoiceInterview({
   const onFinalSpeechRef = useRef(onFinalSpeech);
   onFinalSpeechRef.current = onFinalSpeech;
 
+  // Streaming turn voice state to overlap LLM token generation with speech output
+  const speechGenRef = useRef(0);
+  const streamPendingTextRef = useRef("");
+  const streamSpokenCharsRef = useRef(0);
+  const turnFinalizedSpeechRef = useRef(false);
+
+  // Track whether Auto mode has fast server TTS (OpenAI / ElevenLabs) without wasting a 501 roundtrip
+  const fastServerTtsRef = useRef(false);
+
+  useEffect(() => {
+    fetch("/api/config/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const avail = data?.voice?.availableVoiceProviders;
+        fastServerTtsRef.current = Boolean(avail?.openai || avail?.elevenlabs);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const shouldUseInstantLocalStream = useCallback(
+    (voiceId: string) => {
+      if (voiceId.startsWith("browser:")) return true;
+      if (voiceId === "auto" && !fastServerTtsRef.current) return true;
+      return false;
+    },
+    []
+  );
+
+  const enqueueBrowserSentence = useCallback(
+    (
+      sentence: string,
+      personality: InterviewPersonalityType,
+      voiceId: string,
+      gen: number
+    ) => {
+      const clean = sentence.trim();
+      if (!clean || speakerMuted || speechGenRef.current !== gen) return;
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.volume = speakerVolume;
+      utter.rate = personality === "STRICT" ? 1.07 : personality === "FRIENDLY" ? 1.0 : 1.02;
+      utter.pitch = personality === "FRIENDLY" ? 1.04 : personality === "STRICT" ? 0.94 : 1.0;
+
+      const allVoices = window.speechSynthesis.getVoices();
+      if (voiceId.startsWith("browser:") && voiceId !== "browser:default") {
+        const targetUri = voiceId.slice("browser:".length);
+        const match = allVoices.find((v) => v.voiceURI === targetUri || v.name === targetUri);
+        if (match) utter.voice = match;
+      } else {
+        const best = pickBestBrowserVoice(personality, allVoices);
+        if (best) utter.voice = best;
+      }
+
+      setIsAiSpeaking(true);
+      utter.onend = () => {
+        if (
+          speechGenRef.current === gen &&
+          typeof window !== "undefined" &&
+          !window.speechSynthesis.speaking &&
+          !window.speechSynthesis.pending
+        ) {
+          setIsAiSpeaking(false);
+        }
+      };
+      utter.onerror = () => {
+        if (speechGenRef.current === gen && !window.speechSynthesis.speaking) {
+          setIsAiSpeaking(false);
+        }
+      };
+      window.speechSynthesis.speak(utter);
+    },
+    [speakerMuted, speakerVolume]
+  );
+
   const interruptAiSpeech = useCallback(() => {
+    speechGenRef.current += 1;
+    streamPendingTextRef.current = "";
+    streamSpokenCharsRef.current = 0;
+    turnFinalizedSpeechRef.current = true;
+
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -72,19 +153,21 @@ export function useVoiceInterview({
     ) => {
       if (speakerMuted || !text.trim()) return;
       interruptAiSpeech();
-      setIsAiSpeaking(true);
-
+      const gen = speechGenRef.current;
       const activeVoiceId = overrideVoiceId ?? selectedVoice;
 
-      if (!activeVoiceId.startsWith("browser:")) {
+      if (!shouldUseInstantLocalStream(activeVoiceId)) {
+        setIsAiSpeaking(true);
         try {
           const ttsRes = await fetch("/api/voice/tts", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text, personality, voiceId: activeVoiceId }),
           });
+          if (speechGenRef.current !== gen) return;
           if (ttsRes.ok) {
             const blob = await ttsRes.blob();
+            if (speechGenRef.current !== gen) return;
             const url = URL.createObjectURL(blob);
             const audio = new Audio(url);
             audio.volume = speakerVolume;
@@ -101,30 +184,83 @@ export function useVoiceInterview({
             return;
           }
         } catch {
-          // fallback to browser speechSynthesis
+          // Fall through cleanly to instant browser SpeechSynthesis
         }
       }
 
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.volume = speakerVolume;
-        utter.rate = personality === "STRICT" ? 1.06 : personality === "FRIENDLY" ? 0.98 : 1.0;
-        utter.pitch = personality === "FRIENDLY" ? 1.05 : personality === "STRICT" ? 0.92 : 1.0;
-        if (activeVoiceId.startsWith("browser:") && activeVoiceId !== "browser:default") {
-          const targetUri = activeVoiceId.slice("browser:".length);
-          const match = window.speechSynthesis
-            .getVoices()
-            .find((v) => v.voiceURI === targetUri || v.name === targetUri);
-          if (match) utter.voice = match;
+      if (speechGenRef.current !== gen) return;
+      enqueueBrowserSentence(text, personality, activeVoiceId, gen);
+    },
+    [
+      enqueueBrowserSentence,
+      interruptAiSpeech,
+      selectedVoice,
+      shouldUseInstantLocalStream,
+      speakerMuted,
+      speakerVolume,
+    ]
+  );
+
+  /** Resets incremental sentence buffer right before an SSE turn starts streaming. */
+  const beginStreamingSpeech = useCallback(() => {
+    interruptAiSpeech();
+    streamPendingTextRef.current = "";
+    streamSpokenCharsRef.current = 0;
+    turnFinalizedSpeechRef.current = false;
+  }, [interruptAiSpeech]);
+
+  /** Feeds streamed LLM delta text so completed sentences begin speaking immediately (<1s). */
+  const pushStreamingDelta = useCallback(
+    (delta: string, personality: InterviewPersonalityType) => {
+      if (speakerMuted || !delta) return;
+      if (!shouldUseInstantLocalStream(selectedVoice)) return;
+
+      streamPendingTextRef.current += delta;
+      const gen = speechGenRef.current;
+
+      // Flush each complete sentence (>= 20 chars) into the browser TTS queue immediately
+      const regex = /[.!?](?:\s|$)/g;
+      let match: RegExpExecArray | null;
+      let lastFlushedEnd = 0;
+      const text = streamPendingTextRef.current;
+
+      while ((match = regex.exec(text)) !== null) {
+        const endIdx = match.index + match[0].length;
+        const segment = text.slice(lastFlushedEnd, endIdx).trim();
+        if (segment.length >= 20) {
+          enqueueBrowserSentence(segment, personality, selectedVoice, gen);
+          streamSpokenCharsRef.current += endIdx - lastFlushedEnd;
+          lastFlushedEnd = endIdx;
         }
-        utter.onend = () => setIsAiSpeaking(false);
-        utter.onerror = () => setIsAiSpeaking(false);
-        window.speechSynthesis.speak(utter);
-      } else {
-        setIsAiSpeaking(false);
+      }
+
+      if (lastFlushedEnd > 0) {
+        streamPendingTextRef.current = text.slice(lastFlushedEnd);
       }
     },
-    [interruptAiSpeech, selectedVoice, speakerMuted, speakerVolume]
+    [enqueueBrowserSentence, selectedVoice, shouldUseInstantLocalStream, speakerMuted]
+  );
+
+  /** Speaks either the remaining unsent tail (instant stream) or triggers server TTS once text is ready. */
+  const finishStreamingSpeech = useCallback(
+    (fullText: string, personality: InterviewPersonalityType) => {
+      if (turnFinalizedSpeechRef.current || speakerMuted || !fullText.trim()) return;
+      turnFinalizedSpeechRef.current = true;
+
+      if (shouldUseInstantLocalStream(selectedVoice)) {
+        const gen = speechGenRef.current;
+        const remainder =
+          streamPendingTextRef.current.trim() ||
+          fullText.slice(streamSpokenCharsRef.current).trim();
+        streamPendingTextRef.current = "";
+        if (remainder) {
+          enqueueBrowserSentence(remainder, personality, selectedVoice, gen);
+        }
+      } else {
+        void speakAiText(fullText, personality);
+      }
+    },
+    [enqueueBrowserSentence, selectedVoice, shouldUseInstantLocalStream, speakerMuted, speakAiText]
   );
 
   // Clean up audio on unmount
@@ -164,7 +300,13 @@ export function useVoiceInterview({
 
     if (navigator.mediaDevices?.getUserMedia) {
       navigator.mediaDevices
-        .getUserMedia({ audio: true })
+        .getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        })
         .then((stream) => {
           if (stopped) {
             stream.getTracks().forEach((t) => t.stop());
@@ -225,7 +367,7 @@ export function useVoiceInterview({
         // Barge-in when candidate clearly begins speaking
         if (
           isAiSpeakingRef.current &&
-          (finalSeg.trim().length > 0 || interimSeg.trim().length >= 4)
+          (finalSeg.trim().length > 0 || interimSeg.trim().length >= 5)
         ) {
           interruptAiSpeech();
         }
@@ -282,5 +424,8 @@ export function useVoiceInterview({
     voiceDiag,
     speakAiText,
     interruptAiSpeech,
+    beginStreamingSpeech,
+    pushStreamingDelta,
+    finishStreamingSpeech,
   };
 }

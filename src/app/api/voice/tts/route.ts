@@ -14,17 +14,31 @@ const ttsSchema = z.object({
   voiceId: z.string().max(120).optional(),
 });
 
-async function getUserProviderKey(userId: string, provider: string): Promise<string | null> {
+async function getAllUserVoiceKeys(
+  userId: string
+): Promise<Partial<Record<"gemini" | "openai" | "elevenlabs", string>>> {
   const db = await ensureDbReady();
-  const row = await db.apiProviderConfig.findUnique({
-    where: { userId_provider: { userId, provider } },
+  const rows = await db.apiProviderConfig.findMany({
+    where: {
+      userId,
+      isActive: true,
+      provider: { in: ["gemini", "openai", "elevenlabs"] },
+    },
+    select: { provider: true, encryptedKey: true },
   });
-  if (!row || !row.isActive) return null;
-  try {
-    return decryptSecret(row.encryptedKey);
-  } catch {
-    return null;
+
+  const out: Partial<Record<"gemini" | "openai" | "elevenlabs", string>> = {};
+  for (const row of rows) {
+    try {
+      const dec = decryptSecret(row.encryptedKey).trim();
+      if (dec) {
+        out[row.provider as "gemini" | "openai" | "elevenlabs"] = dec;
+      }
+    } catch {
+      // Ignore malformed encrypted config row
+    }
   }
+  return out;
 }
 
 async function synthesizeGeminiTts(
@@ -38,6 +52,7 @@ async function synthesizeGeminiTts(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         contents: [{ parts: [{ text }] }],
         generationConfig: {
@@ -88,6 +103,7 @@ async function synthesizeOpenAiTts(
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
+    signal: AbortSignal.timeout(10000),
     body: JSON.stringify({
       model: "tts-1",
       input: text,
@@ -116,6 +132,7 @@ async function synthesizeElevenLabsTts(
       "xi-api-key": apiKey,
       "Content-Type": "application/json",
     },
+    signal: AbortSignal.timeout(10000),
     body: JSON.stringify({
       text,
       model_id: "eleven_turbo_v2_5",
@@ -163,17 +180,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const [geminiKey, openAiKey, elevenKey] = await Promise.all([
-    getUserProviderKey(auth.user.userId, "gemini").then(
-      (k) => k ?? process.env.GEMINI_API_KEY?.trim() ?? null
-    ),
-    getUserProviderKey(auth.user.userId, "openai").then(
-      (k) => k ?? process.env.OPENAI_API_KEY?.trim() ?? null
-    ),
-    getUserProviderKey(auth.user.userId, "elevenlabs").then(
-      (k) => k ?? process.env.ELEVENLABS_API_KEY?.trim() ?? null
-    ),
-  ]);
+  // Single batched DB lookup for user keys (if needed) + env fallbacks
+  const userKeys = await getAllUserVoiceKeys(auth.user.userId);
+  const geminiKey = userKeys.gemini ?? process.env.GEMINI_API_KEY?.trim() ?? null;
+  const openAiKey = userKeys.openai ?? process.env.OPENAI_API_KEY?.trim() ?? null;
+  const elevenKey = userKeys.elevenlabs ?? process.env.ELEVENLABS_API_KEY?.trim() ?? null;
 
   if (effectiveVoiceId.startsWith("gemini-pro:")) {
     const voiceName = effectiveVoiceId.slice("gemini-pro:".length) || "Kore";
@@ -215,17 +226,8 @@ export async function POST(req: NextRequest) {
       if (res) return res;
     }
   } else {
-    // "auto": match interviewer personality with best configured server provider
-    if (geminiKey) {
-      const voiceName = defaultGeminiVoiceForPersonality(parsed.data.personality);
-      const res = await synthesizeGeminiTts(
-        geminiKey,
-        "gemini-2.5-flash-preview-tts",
-        voiceName,
-        parsed.data.text
-      );
-      if (res) return res;
-    }
+    // "auto": ONLY use ultra-low-latency streaming server TTS (ElevenLabs / OpenAI ~400ms);
+    // otherwise signal immediate browser SpeechSynthesis (<100ms) instead of waiting 4-8s on preview batch TTS.
     if (elevenKey) {
       const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "21m00Tcm4TlvDq8ikWAM";
       const res = await synthesizeElevenLabsTts(elevenKey, voiceId, parsed.data.text);
@@ -241,12 +243,19 @@ export async function POST(req: NextRequest) {
       const res = await synthesizeOpenAiTts(openAiKey, voice, parsed.data.text);
       if (res) return res;
     }
+    return NextResponse.json(
+      {
+        fallback: "browser",
+        reason: "Auto fast mode prefers instant browser neural voice when ElevenLabs/OpenAI is not configured.",
+      },
+      { status: 501 }
+    );
   }
 
   return NextResponse.json(
     {
       fallback: "browser",
-      reason: "Server TTS provider key unavailable for selected voice; use browser SpeechSynthesis.",
+      reason: "Server TTS provider key unavailable or rate-limited for selected voice; using browser SpeechSynthesis.",
     },
     { status: 501 }
   );
