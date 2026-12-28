@@ -66,7 +66,11 @@ export function CameraAnalyzer({
           return;
         }
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 640, height: 480, facingMode: "user" },
+          video: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            facingMode: "user",
+          },
           audio: recordingEnabled,
         });
         if (cancelled) {
@@ -129,7 +133,7 @@ export function CameraAnalyzer({
                 const rightEye = landmarks[263];
                 const eyeMidX = (leftEye.x + rightEye.x) / 2;
                 const yawOffset = Math.abs(nose.x - eyeMidX);
-                const centered = nose.x > 0.25 && nose.x < 0.75 && nose.y > 0.2 && nose.y < 0.8;
+                const centered = nose.x > 0.2 && nose.x < 0.8 && nose.y > 0.15 && nose.y < 0.85;
                 const facingCamera = yawOffset < 0.045;
 
                 let delta = 0;
@@ -210,25 +214,39 @@ export function CameraAnalyzer({
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-black/90 overflow-hidden">
-      <div className="relative aspect-video max-h-48 w-full flex items-center justify-center">
+    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 overflow-hidden shadow-sm">
+      <div className="relative aspect-[4/3] sm:aspect-video w-full max-h-[340px] bg-slate-950 flex items-center justify-center">
         <video
           ref={videoRef}
           muted
           playsInline
-          className="h-full w-full object-cover -scale-x-100"
+          className="h-full w-full object-contain -scale-x-100"
         />
-        <div className="absolute top-2 left-2 flex items-center gap-1.5">
-          <Badge tone="indigo">
-            <Video className="h-3 w-3" /> {statusMsg}
-          </Badge>
-          {recordingEnabled && <Badge tone="rose">REC</Badge>}
+        <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 border border-indigo-400/40 px-2.5 py-0.5 text-[11px] font-medium text-indigo-200 backdrop-blur-xs">
+            <Video className="h-3 w-3 text-indigo-400" /> {statusMsg}
+          </span>
+          {recordingEnabled && (
+            <span className="inline-flex items-center rounded-full bg-rose-600/90 px-2 py-0.5 text-[11px] font-semibold text-white">
+              REC
+            </span>
+          )}
         </div>
-        <div className="absolute bottom-2 inset-x-2 flex flex-wrap gap-1.5 justify-center">
-          <Badge tone="default">Frame: {liveCue.presence}</Badge>
+        {(liveCue.presence === "Off-center" || liveCue.presence === "Not centered") && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="h-40 w-32 rounded-full border-2 border-dashed border-amber-400/60" />
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950 px-3 py-2">
+        <div className="flex flex-wrap gap-1.5">
+          <Badge tone={liveCue.presence === "Centered" ? "emerald" : "amber"}>
+            Frame: {liveCue.presence}
+          </Badge>
           <Badge tone="cyan">Orientation: {liveCue.facing}</Badge>
           <Badge tone="emerald">Posture: {liveCue.stability}</Badge>
         </div>
+        <span className="text-[11px] text-slate-400">Uncropped preview</span>
       </div>
     </div>
   );
